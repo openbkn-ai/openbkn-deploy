@@ -9,6 +9,3 @@ enterpriseBusinessProvenance:
   agentName: 业务溯源优化Agent
   bootstrap:
     enabled: false
-# Execution Factory is installed in the commercial delivery, so trace resolution may name it.
-businessResolver:
-  executionFactoryURL: "http://agent-operator-integration:9000"
