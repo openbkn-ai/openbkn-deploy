@@ -2,3 +2,11 @@
 # Commercial Helm values. The delivery manifest owns image registry, repository and tag.
 image:
   repository: ontology-query-ee
+
+# Execution Factory ships with the Professional edition and above; the core charts no longer
+# carry its address, so the commercial render supplies it.
+depServices:
+  agent-operator-integration:
+    host: agent-operator-integration
+    port: 9000
+    protocol: http
