@@ -34,9 +34,6 @@ releases:
   ontology-query:
     chart: ontology-query
     version: 0.2.2
-  agent-operator-integration:
-    chart: agent-operator-integration
-    version: 0.2.2
   oss-gateway-backend:
     chart: oss-gateway-backend
     version: 0.2.2

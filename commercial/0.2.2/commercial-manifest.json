@@ -118,6 +118,18 @@
       "valuesFiles": [
         "values/bkn-governance.yaml"
       ]
+    },
+    "agent-operator-integration": {
+      "type": "addon",
+      "chart": "agent-operator-integration",
+      "chartVersion": "0.2.2",
+      "image": {
+        "repository": "openbkn-ai-ee/agent-operator-integration-ee",
+        "tag": "0.2.2"
+      },
+      "valuesFiles": [
+        "values/agent-operator-integration.yaml"
+      ]
     }
   },
   "suspendedReleases": [
