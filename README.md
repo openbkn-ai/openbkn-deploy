@@ -810,15 +810,20 @@ the controller's numeric container port. To skip discovery, set both
 `controlPlane.env.BKN_BASE_URL` and `networkPolicy.gateway`: an explicit origin
 alone leaves the gateway egress rule disabled.
 
-This requires the matching Foundry sandbox Chart with `controlPlane.gateway`
+From 0.2.2 the Sandbox is a Professional add-on built in the openbkn-ee repository, not
+part of the Community release set. The add-on installer (`runtime_profile.py install-addons`)
+runs the same discovery before it installs the `sandbox` Chart; releases up to 0.2.1 still
+install it as a core release. This requires the matching sandbox Chart with `controlPlane.gateway`
 and `networkPolicy.gateway.ipBlocks` support; an older Chart ignores the node
 addresses and keeps the selector-only rule. Existing pooled executors need a controlled refresh with workspace
 preservation after configuration rollout. The installer does not restart them
 merely by changing a ConfigMap.
 
-Regression checks against the matching Foundry checkout:
+Regression checks against the matching checkout (the openbkn-ee repository for 0.2.2 and later,
+the bkn-foundry repository for earlier versions):
 
 ```bash
-BKN_FOUNDRY_SOURCE=/path/to/bkn-foundry bash scripts/services/openbkn_sandbox_gateway_test.sh
-python3 -m unittest discover -s scripts/lib -p test_sandbox_gateway.py
+BKN_FOUNDRY_SOURCE=/path/to/openbkn-ee bash scripts/services/openbkn_sandbox_gateway_test.sh
+python3 -m unittest discover -s scripts/lib -p 'test_sandbox_gateway.py'
+python3 -m unittest discover -s scripts/lib -p 'test_runtime_profile_sandbox.py'
 ```

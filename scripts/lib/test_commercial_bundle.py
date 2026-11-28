@@ -71,7 +71,7 @@ class CommercialBundleTest(unittest.TestCase):
     def test_checked_in_manifest_owns_all_assets_in_deploy_repository(self):
         path = ROOT / 'commercial/0.2.2/commercial-manifest.json'
         manifest = json.loads(path.read_text())
-        self.assertEqual(len(manifest['releases']), 9)
+        self.assertEqual(len(manifest['releases']), 10)
         self.assertNotIn('kb-api', manifest['releases'])
         self.assertEqual(manifest['suspendedReleases'], ['kb-api'])
         referenced = {manifest['runtimeProfile'], *manifest.get('examples', [])}
