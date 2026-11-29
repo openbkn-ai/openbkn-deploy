@@ -37,9 +37,6 @@ releases:
   oss-gateway-backend:
     chart: oss-gateway-backend
     version: 0.2.2
-  sandbox:
-    chart: sandbox
-    version: 0.2.2
   agent-retrieval:
     chart: agent-retrieval
     version: 0.2.2

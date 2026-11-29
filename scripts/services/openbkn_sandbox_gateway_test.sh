@@ -35,7 +35,8 @@ helm() {
 }
 foundry_source="${BKN_FOUNDRY_SOURCE:?Set BKN_FOUNDRY_SOURCE to the matching Foundry checkout}"
 chart="${foundry_source}/infra/sandbox/deploy/helm/sandbox"
-args=(upgrade --install sandbox "${chart}" --namespace openbkn)
+# The Enterprise chart is stamped with its tag at release time; a source checkout has none.
+args=(upgrade --install sandbox "${chart}" --namespace openbkn --set image.tag=0.0.0-test)
 _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}"
 python3 - "${test_dir}/render.json" <<'PY'
 import json, sys
@@ -135,7 +136,7 @@ done
 # Both charts render separate REST and MCP rules; a REST gateway never changes
 # the namespace selected for a cross-namespace MCP Service.
 for chart_name in sandbox sandbox_standalone; do
-    command helm template sandbox "${foundry_source}/infra/sandbox/deploy/helm/${chart_name}" \
+    command helm template sandbox "${foundry_source}/infra/sandbox/deploy/helm/${chart_name}" --set image.tag=0.0.0-test \
         --set controlPlane.env.BKN_BASE_URL=http://gateway.edge.svc:80 \
         --set controlPlane.env.BKN_SANDBOX_MCP_URL=http://agent-retrieval.knowledge.svc:30780/api/agent-retrieval/v1/mcp/ \
         --set networkPolicy.bkn.enabled=true --set networkPolicy.gateway.enabled=true \
@@ -144,7 +145,7 @@ for chart_name in sandbox sandbox_standalone; do
     grep -q 'kubernetes.io/metadata.name: "edge"' "${test_dir}/chart.yaml"
     grep -q 'port: 30780' "${test_dir}/chart.yaml"
     grep -q 'port: http' "${test_dir}/chart.yaml"
-    if command helm template sandbox "${foundry_source}/infra/sandbox/deploy/helm/${chart_name}" \
+    if command helm template sandbox "${foundry_source}/infra/sandbox/deploy/helm/${chart_name}" --set image.tag=0.0.0-test \
         --set networkPolicy.bkn.enabled=true \
         --set controlPlane.env.BKN_SANDBOX_MCP_URL=http://agent-retrieval:30779/api/agent-retrieval/v1/mcp/ >/dev/null 2>&1; then
         echo 'trusted Retrieval listener must remain blocked' >&2

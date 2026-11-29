@@ -464,6 +464,46 @@ def addon_pull_auth(namespace, image, pull_secrets, directory):
     return path
 
 
+def sandbox_gateway_files(namespace, chart, config, values_file, extra, directory):
+    """Values files that carry the Sandbox REST gateway defaults, lowest priority first.
+
+    Sandbox executors reach the platform REST gateway (the OSDK face), and the
+    egress rule that allows it needs the ingress controller's selector, or its
+    node addresses when it runs on the host network. The complete installer
+    discovers both for a Sandbox it installs itself; an Enterprise add-on is
+    installed here, so the same discovery runs here. Operator choices already on
+    the release win over discovery, as they do for the core releases.
+    """
+    import sandbox_gateway
+
+    files = []
+    preserved = {}
+    if run(["helm", "list", "--all", "-q", "-n", namespace, "--filter", "^sandbox$"]).strip():
+        preserved = sandbox_gateway.preserve(
+            json.loads(run(["helm", "get", "values", "sandbox", "-n", namespace, "-o", "json"])))
+    preserved_file = directory / "sandbox.preserved.json"
+    write(preserved_file, preserved)
+    rendered = run(["helm", "template", "sandbox", *chart, "--namespace", namespace,
+                    "-f", config, "-f", str(preserved_file), "-f", str(values_file), *extra])
+    if not sandbox_gateway.base_url({"manifest": rendered}):
+        def optional(*command):
+            try:
+                return json.loads(run(list(command)))
+            except ValueError:
+                return {}
+
+        selector = "app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=controller"
+        services = json.loads(run(["kubectl", "get", "services", "--all-namespaces", "-l", selector, "-o", "json"]))
+        defaults = sandbox_gateway.discover(
+            services, optional("kubectl", "get", "nodes", "-o", "json"),
+            optional("kubectl", "get", "pods", "--all-namespaces", "-l", selector, "-o", "json"))
+        defaults_file = directory / "sandbox.gateway.json"
+        write(defaults_file, defaults)
+        files.append(defaults_file)
+    files.append(preserved_file)
+    return files
+
+
 def install_addons(args):
     directory = Path(args.state)
     if not (directory / "profile.json").is_file():
@@ -513,8 +553,12 @@ def install_addons(args):
         values_file = directory / f"{name}.addon.values.json"
         write(values_file, values)
         extra = [item for key, value in image.items() for item in ("--set-string", f"image.{key}={value}")]
+        gateway = []
+        if name == "sandbox":
+            for item in sandbox_gateway_files(args.namespace, chart, args.config, values_file, extra, directory):
+                gateway += ["-f", str(item)]
         command = ["helm", "upgrade", "--install", name, *chart, "--namespace", args.namespace,
-                   "--reset-then-reuse-values", "-f", args.config, "-f", str(values_file),
+                   "--reset-then-reuse-values", *gateway, "-f", args.config, "-f", str(values_file),
                    *extra, "--wait", "--timeout", args.timeout]
         print(f"Installing runtime add-on {name} (Chart {version})", flush=True)
         run(command, timeout=3600)

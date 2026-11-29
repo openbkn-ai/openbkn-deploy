@@ -130,6 +130,18 @@
       "valuesFiles": [
         "values/agent-operator-integration.yaml"
       ]
+    },
+    "sandbox": {
+      "type": "addon",
+      "chart": "sandbox",
+      "chartVersion": "0.2.2",
+      "image": {
+        "repository": "openbkn-ai-ee/sandbox-control-plane-ee",
+        "tag": "0.2.2"
+      },
+      "valuesFiles": [
+        "values/sandbox.yaml"
+      ]
     }
   },
   "suspendedReleases": [
