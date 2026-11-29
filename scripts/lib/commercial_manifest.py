@@ -150,13 +150,18 @@ def main():
     parser.add_argument('--community', required=True)
     parser.add_argument('--charts', required=True)
     parser.add_argument('--registry', required=True)
-    parser.add_argument('--out', required=True)
+    parser.add_argument('--out')
+    parser.add_argument('--check-only', action='store_true', help='Validate local delivery without writing a plan')
     parser.add_argument('--values', default='')
     parser.add_argument('--missing-charts', help='Write missing Chart names and locked versions for download')
     args = parser.parse_args()
+    if not args.check_only and not args.out:
+        parser.error('--out is required unless --check-only is used')
     try:
         missing = [] if args.missing_charts else None
         community, profile = compile_plan(args.manifest, args.community, args.charts, args.registry, args.values, missing)
+        if args.check_only:
+            return 0
         if args.missing_charts:
             Path(args.missing_charts).write_text(''.join(name + '\t' + version + '\n' for name, version in missing))
         directory = Path(args.out)

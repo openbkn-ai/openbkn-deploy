@@ -13,6 +13,7 @@ ASSUME_YES="${ASSUME_YES:-false}"
 # helm upgrade re-renders templates with the latest values.yaml. Use this after
 # editing config.yaml on a previously-installed cluster.
 FORCE_UPGRADE="${FORCE_UPGRADE:-false}"
+OFFLINE_REGISTRY_EXPLICIT=false
 
 # Fix paths to use script's conf directory, not user home
 FLANNEL_MANIFEST_PATH="${SCRIPT_DIR}/conf/kube-flannel.yml"
@@ -67,6 +68,9 @@ usage() {
     echo "  opensearch uninstall          Uninstall OpenSearch (optionally purge PVC)"
     echo "  ingress-nginx install         Install ingress-nginx-controller"
     echo "  ingress-nginx uninstall       Uninstall ingress-nginx-controller"
+    echo "  openbkn-ee install           Install commercial OpenBKN; --latest for development/testing"
+    echo "                                Without --latest: requires --charts_dir; no remote Chart downloads"
+    echo "                                Offline image registry defaults to the community offline registry (registry.openbkn.ai:5000)."
     echo "  openbkn install              Install OpenBKN services; auto-installs K8s/data services if missing"
     echo "  openbkn download             Download/update OpenBKN charts into .tmp/charts"
     echo "  openbkn uninstall            Uninstall OpenBKN services"
@@ -74,7 +78,7 @@ usage() {
     echo "  openbkn stop|start           Stop/restore business Deployments (keep data services running)"
     echo "                                Use --set to pass custom values to all charts"
     echo "                                --commercial-values=<YAML> supplies per-release commercial environment values"
-    echo "                                --commercial-manifest=<JSON> installs a commercial delivery (requires --offline and --version_file or --latest)"
+    echo "                                --commercial-manifest=<JSON> overrides the bundled commercial delivery manifest"
     echo "                                --runtime-profile=<JSON> installs a provider delivery profile; later upgrades reuse it"
     echo "  infra install                Install Kubernetes and platform data services"
     echo ""
@@ -124,7 +128,7 @@ usage() {
     echo "  --config=<path>               Specify config.yaml path (values file for helm installs). May appear"
     echo "                                before <module> (global) or on the module command line (e.g. openbkn)."
     echo "                                Default: ~/.openbkn-ai/config.yaml or \$CONFIG_YAML_PATH env var"
-    echo "  --charts_dir=<path>           Use a specific local chart directory for download/install"
+    echo "  --charts_dir=<path>           Module option: place after openbkn/openbkn-ee install; local Charts/cache"
     echo "                                install only uses local charts when this option is explicitly set"
     echo "  --version_file=<path>         Use an aggregate release manifest to resolve exact chart versions"
     echo "                                (default auto path: deploy/release-manifests/<version>/<product>.yaml)"
@@ -132,6 +136,7 @@ usage() {
     echo "                                openbkn-ai registries; anything else is used verbatim. This registry is"
     echo "                                also reused by bundled data services and ingress. Default: swr"
     echo "                                (an explicit --set image.registry=... always wins)."
+    echo "                                For openbkn-ee: use a registry host[:port] (or swr/ghcr), without a namespace; latest defaults to swr."
     echo "  --dockerhub-mirror=<auto|host|off> Containerd docker.io mirror for third-party images (otel/hydra/postgres)"
     echo "                                on CN/restricted nets. Default 'auto' probes candidates and picks a working one;"
     echo "                                pass a host to pin, 'off' to disable. Requires root + containerd certs.d config_path."
@@ -471,6 +476,7 @@ main() {
             --offline=*)
                 export OFFLINE_MODE="true"
                 export OFFLINE_REGISTRY="${1#*=}"
+                OFFLINE_REGISTRY_EXPLICIT=true
                 shift
                 ;;
             --config=*)
@@ -843,17 +849,20 @@ main() {
     
     # Handle OpenBKN application module. bkn-foundry/foundry/bkn remain compatibility aliases.
     if [[ "${module}" == "openbkn" ]] \
+        || [[ "${module}" == "openbkn-ee" ]] \
         || [[ "${module}" == "bkn-foundry" ]] \
         || [[ "${module}" == "foundry" ]] \
         || [[ "${module}" == "bkn" ]]; then
         case "${action}" in
             install|init)
-                parse_openbkn_args "install" "$@"
+                parse_openbkn_args "install" "$@" || return 1
+                _openbkn_prepare_edition "${module}" || return 1
                 confirm_access_address_before_install
                 install_openbkn
                 return $?
                 ;;
             download)
+                [[ "${module}" != openbkn-ee ]] || { log_error 'Use openbkn-ee install --latest for test builds, or prepare an offline delivery bundle.'; return 1; }
                 parse_openbkn_args "download" "$@"
                 download_openbkn
                 ;;
