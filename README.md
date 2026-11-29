@@ -836,3 +836,21 @@ BKN_FOUNDRY_SOURCE=/path/to/openbkn-ee bash scripts/services/openbkn_sandbox_gat
 python3 -m unittest discover -s scripts/lib -p 'test_sandbox_gateway.py'
 python3 -m unittest discover -s scripts/lib -p 'test_runtime_profile_sandbox.py'
 ```
+
+## MinIO object storage
+
+Community installation, `data-services install`, and `infra install` prepare standalone MinIO without a Sandbox or MinIO Chart dependency. To install it separately:
+
+```bash
+bash deploy.sh minio install
+# The image must already exist in the offline registry; no MinIO Chart is needed.
+bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
+```
+
+The default image is `minio:RELEASE.2025-09-07T16-13-09Z` under the community image registry. `scripts/sync-k8s-images.sh` includes this image; installation does not push images. Override the full reference with `MINIO_IMAGE`, or the registry with `MINIO_IMAGE_REGISTRY`; offline mode follows the community offline registry rules. `MINIO_IMAGE_PULL_SECRET` references an existing pull Secret in the same namespace.
+
+The installer creates Deployment/Service/PVC `minio`, a 10Gi claim, and Secret `openbkn-minio-auth` in `CORE_NAMESPACE` (default `openbkn`). A default StorageClass or `MINIO_STORAGE_CLASS` is required; the storage provider manages local directories. `MINIO_STORAGE_SIZE` controls initial capacity, and `MINIO_NAMESPACE` overrides the standalone installation namespace. Applications and MinIO must share a namespace.
+
+Credentials are generated on first installation, or supplied through `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. Retries retain data, capacity, and credentials. Existing services are checked for readiness and reused without adopting resources from Sandbox or another installer. Missing original credentials, ownership conflicts, and API failures stop installation. `MINIO_REQUEST_CPU` and `MINIO_REQUEST_MEMORY` configure initial resource requests; `MINIO_READY_TIMEOUT` defaults to `300s`.
+
+After community application installation, existing OSS provisioning creates/reuses bucket `bkn-oss` and registers default storage. Standalone `minio install` only prepares the storage service. Application removal and `data-services uninstall` retain MinIO, its PVC, and credentials. Automated MinIO uninstall/data cleanup is intentionally unavailable.

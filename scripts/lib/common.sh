@@ -1724,7 +1724,7 @@ ensure_data_services() {
         return 0
     fi
 
-    log_info "Ensuring platform data services (MariaDB/Redis/Kafka/OpenSearch)..."
+    log_info "Ensuring platform data services (MariaDB/Redis/Kafka/OpenSearch/MinIO)..."
 
     install_mariadb || return 1
     install_redis || return 1
@@ -1733,6 +1733,7 @@ ensure_data_services() {
         install_ingress_nginx || return 1
     fi
     install_opensearch || return 1
+    install_minio || return 1
 
     if [[ "${AUTO_GENERATE_CONFIG}" == "true" ]]; then
         generate_config_yaml || return 1
