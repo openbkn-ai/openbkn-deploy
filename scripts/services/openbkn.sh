@@ -130,9 +130,11 @@ parse_openbkn_args() {
                 ;;
             --registry=*)
                 CORE_IMAGE_REGISTRY="${1#*=}"
+                [[ -n "${CORE_IMAGE_REGISTRY}" ]] || { log_error '--registry requires a registry'; return 1; }
                 shift
                 ;;
             --registry)
+                [[ $# -ge 2 && -n "$2" ]] || { log_error '--registry requires a registry'; return 1; }
                 CORE_IMAGE_REGISTRY="$2"
                 shift 2
                 ;;
@@ -217,7 +219,79 @@ parse_openbkn_args() {
     fi
 }
 
-# Target namespace: explicit --namespace overrides `namespace:` in CONFIG_YAML_PATH (avoids uninstall missing releases when YAML drifted from the cluster).
+# Select delivery defaults and reject invalid offline inputs before prompting or
+# changing accessAddress. Community aliases keep their existing argument flow.
+_openbkn_prepare_edition() {
+    local module="$1" version registry="${CORE_IMAGE_REGISTRY:-}"
+    [[ "${module}" == openbkn-ee || -n "${CORE_COMMERCIAL_MANIFEST:-}" ]] || return 0
+    if [[ -n "${CORE_RUNTIME_PROFILE:-}${CORE_IMAGE_TAG:-}" ]]; then
+        log_error 'Commercial installation cannot combine --runtime-profile or --image-tag; use the commercial manifest.'
+        return 1
+    fi
+    local latest=false
+    [[ "${CORE_USE_LATEST_MANIFEST:-false}" != true && "${HELM_CHART_VERSION:-}" != dev ]] || latest=true
+    # --registry is a registry host for commercial deliveries: namespaces come
+    # from the manifests. --offline=<host> remains a compatibility spelling.
+    case "${registry}" in
+        swr) registry=swr.cn-east-3.myhuaweicloud.com ;;
+        ghcr) registry=ghcr.io ;;
+    esac
+    if [[ "${OFFLINE_REGISTRY_EXPLICIT:-false}" == true ]]; then
+        if [[ -n "${registry}" && "${registry%/}" != "${OFFLINE_REGISTRY%/}" ]]; then
+            log_error '--registry and --offline specify different image registries.'
+            return 1
+        fi
+        registry="${OFFLINE_REGISTRY}"
+    fi
+    if [[ "${latest}" != true ]]; then
+        [[ -n "${CORE_LOCAL_CHARTS_DIR:-}" && -d "${CORE_LOCAL_CHARTS_DIR}" ]] || {
+            log_error 'Commercial offline installation requires --charts_dir=<existing directory>.'; return 1;
+        }
+    fi
+    if [[ -z "${registry}" ]]; then
+        if [[ "${latest}" == true && "${OFFLINE_MODE:-false}" != true ]]; then
+            registry=swr.cn-east-3.myhuaweicloud.com
+        else
+            registry="${OFFLINE_REGISTRY}"
+        fi
+    fi
+    [[ "${registry}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/?$ ]] || {
+        log_error 'Commercial image registry must be a host[:port], without a scheme or namespace.'; return 1;
+    }
+    export OFFLINE_REGISTRY="${registry%/}" OFFLINE_MODE=true
+    if [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" ]]; then
+        version="${HELM_CHART_VERSION:-}"
+        if [[ -n "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
+            version="$(_manifest_strip_quotes "$(_manifest_read_top_level_field "${CORE_VERSION_MANIFEST_FILE}" version)")"
+        elif [[ -z "${version}" || "${version}" == dev ]]; then
+            local platform
+            platform="$(resolve_latest_embedded_release_manifest bkn-foundry)"
+            version="$(_manifest_strip_quotes "$(_manifest_read_top_level_field "${platform}" version)")"
+        fi
+        CORE_COMMERCIAL_MANIFEST="${SCRIPT_DIR}/commercial/${version}/commercial-manifest.json"
+    fi
+    [[ -f "${CORE_COMMERCIAL_MANIFEST}" ]] || {
+        log_error "Commercial manifest not found: ${CORE_COMMERCIAL_MANIFEST}; provide --commercial-manifest."; return 1;
+    }
+    if [[ "${latest}" != true && -z "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
+        version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platformVersion"])' "${CORE_COMMERCIAL_MANIFEST}")" || return 1
+        if [[ -n "${HELM_CHART_VERSION:-}" && "${HELM_CHART_VERSION}" != "${version}" ]]; then
+            log_error '--version does not match the commercial manifest platformVersion.'; return 1
+        fi
+        CORE_VERSION_MANIFEST_FILE="$(resolve_embedded_release_manifest bkn-foundry "${version}")"
+        [[ -f "${CORE_VERSION_MANIFEST_FILE}" ]] || {
+            log_error "No platform manifest for ${version}; provide --version_file."; return 1;
+        }
+    fi
+    if [[ "${latest}" != true ]]; then
+        python3 "${SCRIPT_DIR}/scripts/lib/commercial_manifest.py" --check-only \
+            --manifest "${CORE_COMMERCIAL_MANIFEST}" --community "${CORE_VERSION_MANIFEST_FILE}" \
+            --charts "${CORE_LOCAL_CHARTS_DIR}" --registry "${OFFLINE_REGISTRY}" \
+            --values "${CORE_COMMERCIAL_VALUES:-}" || return 1
+    fi
+}
+
+# Target namespace: explicit --namespace overrides namespace: in config.yaml.
 _openbkn_resolve_target_namespace() {
     if [[ "${CORE_NAMESPACE_FROM_CLI:-false}" == true ]]; then
         printf '%s' "${CORE_NAMESPACE}"
@@ -2769,7 +2843,13 @@ _openbkn_prepare_commercial_manifest() {
         return 0
     fi
     if [[ "${OFFLINE_MODE:-false}" != true || -n "${CORE_RUNTIME_PROFILE:-}" || -n "${CORE_IMAGE_TAG:-}" ]]; then
-        log_error 'Commercial installation requires --offline and its locked manifest; do not combine --runtime-profile or --image-tag.'
+        log_error 'Commercial installation requires its selected image registry and locked manifest; do not combine --runtime-profile or --image-tag.'
+        return 1
+    fi
+    local latest=false chart_name chart_version
+    [[ "${CORE_USE_LATEST_MANIFEST:-false}" != true && "${HELM_CHART_VERSION:-}" != dev ]] || latest=true
+    if [[ "${latest}" != true && ( -z "${CORE_LOCAL_CHARTS_DIR:-}" || ! -d "${CORE_LOCAL_CHARTS_DIR}" ) ]]; then
+        log_error 'Commercial offline installation requires --charts_dir=<existing directory>.'
         return 1
     fi
     _OPENBKN_COMMERCIAL_DIR="$(mktemp -d)" || return 1
@@ -2800,11 +2880,18 @@ _openbkn_prepare_commercial_manifest() {
         --values "${CORE_COMMERCIAL_VALUES:-}" --out "${_OPENBKN_COMMERCIAL_DIR}" \
         --missing-charts "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv" || return 1
     if [[ -s "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv" ]]; then
+        if [[ "${latest}" != true ]]; then
+            log_error "Commercial offline installation is missing locked Charts in ${CORE_LOCAL_CHARTS_DIR}:"
+            while IFS=$'\t' read -r chart_name chart_version; do
+                log_error "  ${chart_name}-${chart_version}.tgz"
+            done < "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv"
+            log_error 'Prepare matching delivery manifests and Chart packages; remote downloads require --latest (testing only).'
+            return 1
+        fi
         log_info "Local commercial/platform Charts are missing; downloading locked versions from the official/configured Chart source."
         ensure_helm_available || return 1
         parse_manifest_source "${CORE_VERSION_MANIFEST_FILE}"
         ensure_chart_source "${HELM_CHART_REPO_NAME:-openbkn}" "${HELM_CHART_REPO_URL:-https://openbkn-ai.github.io/helm-repo/}" || return 1
-        local chart_name chart_version
         while IFS=$'\t' read -r chart_name chart_version; do
             if ! download_chart_to_cache "${CORE_LOCAL_CHARTS_DIR}" "${HELM_CHART_REPO_NAME:-openbkn}" "${chart_name}" "${chart_version}" false; then
                 log_error "Cannot download ${chart_name} ${chart_version}; provide this exact Chart in --charts_dir or check Chart source access."

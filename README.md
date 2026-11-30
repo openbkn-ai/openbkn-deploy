@@ -12,14 +12,23 @@ For portable MariaDB and OpenSearch backups, restore commands, and initial snaps
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE.txt)
 
-## Commercial offline installation
+## Commercial installation
 
-Use `--commercial-manifest` for commercial delivery. Professional and Enterprise install the same commercial services; licenses control features at runtime. Existing community, offline and runtime-profile entry points retain their behavior. This entry does not adopt legacy `openbkn-ee.sh` installations.
+Use `openbkn install` for the existing community flow and `openbkn-ee install` for commercial delivery. Professional and Enterprise install the same commercial services; licenses control features at runtime. The legacy `openbkn install --commercial-manifest=...` spelling remains compatible and follows the same commercial rules. This entry does not adopt legacy `openbkn-ee.sh` installations.
 
-Synchronize all required images into the internal registry. Charts use `--charts_dir` when supplied, or the shared cache otherwise. Missing archives are downloaded at their locked versions from the manifest Chart source (GHCR OCI for 0.2.2), requiring network access. For fully disconnected installation, prepare all community and commercial Charts locally. Existing invalid archives still fail validation. The canonical commercial manifest is `commercial/0.2.2/commercial-manifest.json` in this repository. Keep its adjacent `values/` and `runtime-profile.json` intact. Deployment data, generation, packaging and installation are owned by openbkn-deploy and do not read the retired EE deployment directory. Supply a matching community platform manifest separately. Python 3 and PyYAML are required.
+Without `--latest`, commercial installation is offline and requires `--charts_dir=<directory>` containing all locked community and commercial Chart archives. Missing or mismatched packages fail before the access-address prompt; Charts are never downloaded in this mode. Use module option `--registry=<host[:port]>` or global `--offline=<host[:port]>` to select the image registry. When omitted, use the community offline setting `OFFLINE_REGISTRY`, defaulting to `registry.openbkn.ai:5000`. Synchronize all required images there in advance. The canonical commercial manifest is `commercial/0.2.2/commercial-manifest.json` in this repository. Keep its adjacent `values/` and `runtime-profile.json` intact. Deployment data, generation, packaging and installation are owned by openbkn-deploy and do not read the retired EE deployment directory. By default, select the commercial manifest matching `--version` or the newest embedded platform manifest, and use the embedded community manifest matching its `platformVersion`. Override these with `--commercial-manifest` and `--version_file` for delivery bundles or other locked inputs. Both platform versions must match. Python 3 and PyYAML are required.
+
+Use the bundled manifests and community offline registry default:
 
 ```bash
-sudo bash ./deploy.sh --offline=registry.example:5000 openbkn install \
+sudo bash ./deploy.sh openbkn-ee install --charts_dir=/opt/openbkn/charts
+```
+
+Or supply delivery manifests and an image registry explicitly:
+
+```bash
+sudo bash ./deploy.sh openbkn-ee install \
+  --registry=registry.example:5000 \
   --version_file=/opt/openbkn/community/openbkn.yaml \
   --charts_dir=/opt/openbkn/charts \
   --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
@@ -29,7 +38,7 @@ The commercial manifest temporarily excludes `kb-api`; it will not be installed,
 
 For commercial `--latest`, supplying both `SWR_USER` and `SWR_PASSWORD` lets the installer query the registry using a temporary auth file and create the dedicated `openbkn-commercial-pull` Secret. Commercial workloads receive the Secret reference; Helm hooks using the default ServiceAccount also require appending that reference to it. Existing ServiceAccount references are preserved, and a different existing Secret is never overwritten. Ensure sudo preserves these variables. Without them, use the existing skopeo login and configure Kubernetes pull credentials separately.
 
-For development and testing, use `openbkn install --latest --commercial-manifest=...` with `--offline=<registry>`. The checked-out `main` or `release/X.Y.Z` branch determines Chart and commercial image build selection. This requires Git, `skopeo`, GHCR access and access to the selected image registry; authenticate the user running the installer with `skopeo login` for private registries. Image tags must match the branch and the Chart version line. An optional `--version_file` supplies the release composition, with versions resolved again. Components are selected independently, so compatibility is not guaranteed. Use pinned manifests for disconnected deliveries.
+For development and testing, use `openbkn-ee install --latest --registry=<host[:port]>` (SWR by default). An optional `--charts_dir` is a cache: reuse archives matching the resolved newest versions and download missing ones from the configured Chart source. The image registry option does not change the Chart source. The checked-out `main` or `release/X.Y.Z` branch determines Chart and commercial image build selection. This requires Git, `skopeo`, GHCR access and access to the selected image registry; authenticate the user running the installer with `skopeo login` for private registries. Image tags must match the branch and the Chart version line. An optional `--version_file` supplies the release composition, with versions resolved again. Components are selected independently, so compatibility is not guaranteed. Use pinned manifests for disconnected deliveries.
 
 Maintain commercial Chart versions, image tags, values and consumers in the commercial manifest. To create a separate preview delivery, use this repository's generator:
 

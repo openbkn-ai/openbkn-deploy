@@ -12,24 +12,33 @@ MariaDB 与 OpenSearch 的单文件备份、跨环境恢复及首次快照目录
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE.txt)
 
-## 商业版离线安装
+## 商业版安装
 
-商业版使用独立的 `--commercial-manifest` 入口；专业版和企业版安装相同的商业服务，功能由运行时 License 控制。现有社区安装、`--offline` 和 `--runtime-profile` 入口继续可用。新入口不接管旧 `openbkn-ee.sh` 安装环境。
+社区版继续使用 `openbkn install`，原有流程不变；商业版使用 `openbkn-ee install`。专业版和企业版安装相同的商业服务，功能由运行时 License 控制。旧的 `openbkn install --commercial-manifest=...` 保留兼容，但同样遵守下面的商业安装规则。新入口不接管旧 `openbkn-ee.sh` 安装环境。
 
-将全部镜像同步至内网仓库。Chart 优先使用 `--charts_dir` 指定的本地目录；省略时使用共享缓存。缺少的 Chart 会按清单锁定版本从清单指定的官方 Chart 源下载（0.2.2 默认使用 GHCR OCI），需要安装主机能访问该源。完全断网时须提前准备完整社区和商业 Chart；已存在但内容不匹配的包仍会报错。商业部署清单位于本仓库 `commercial/0.2.2/commercial-manifest.json`，锁定商业镜像和 Chart 版本，并引用同目录的 `values/` 和 `runtime-profile.json`；请保留目录结构。商业部署数据、生成、打包和安装脚本均由 `openbkn-deploy` 维护，不依赖旧 EE 部署目录。社区清单仍由社区发行物提供，两份清单的平台版本须一致。安装主机需要 Python 3 和 PyYAML。
+不带 `--latest` 时为离线安装，必须通过 `--charts_dir=<目录>` 指定完整的本地 Chart 包；不会查询最新版本或下载缺少的 Chart。Chart 包的版本及内容必须与社区清单和商业清单匹配。镜像仓库可用模块参数 `--registry=<host[:port]>` 指定，也兼容放在模块名前的 `--offline=<host[:port]>`；省略时沿用社区离线仓库配置 `OFFLINE_REGISTRY`，默认 `registry.openbkn.ai:5000`。必须提前将全部镜像同步到该仓库。商业部署清单位于本仓库 `commercial/0.2.2/commercial-manifest.json`，锁定商业镜像和 Chart 版本，并引用同目录的 `values/` 和 `runtime-profile.json`；请保留目录结构。商业部署数据、生成、打包和安装脚本均由 `openbkn-deploy` 维护，不依赖旧 EE 部署目录。默认根据 `--version` 或最新内置平台清单选择同版本商业清单，并使用商业清单 `platformVersion` 对应的内置社区清单；也可用 `--commercial-manifest` 和 `--version_file` 显式指定，两份清单的平台版本须一致。交付包中的清单路径与仓库不同，请按下方打包说明显式指定。安装主机需要 Python 3 和 PyYAML。
+
+使用内置清单和默认离线镜像仓库时，最简命令是：
 
 ```bash
-sudo bash ./deploy.sh --offline=registry.example:5000 openbkn install \
+sudo bash ./deploy.sh openbkn-ee install --charts_dir=/opt/openbkn/charts
+```
+
+指定交付清单和镜像仓库：
+
+```bash
+sudo bash ./deploy.sh openbkn-ee install \
+  --registry=registry.example:5000 \
   --version_file=/opt/openbkn/community/openbkn.yaml \
   --charts_dir=/opt/openbkn/charts \
   --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
 ```
 
-开发测试可使用 `--latest`，根据当前检出的 `main` 或 `release/X.Y.Z` 分支解析社区及商业 Chart、商业镜像，并在安装前锁定和打印本次选择的版本：
+开发测试使用 `--latest`，根据当前检出的 `main` 或 `release/X.Y.Z` 分支查询社区及商业 Chart、商业镜像，并在安装前锁定和打印本次选择的版本。镜像仓库默认 SWR，也可通过 `--registry` 指定。此时 `--charts_dir` 可选，用作缓存：只复用与解析结果匹配的包，缺少时从清单配置的 Chart 仓库下载。镜像仓库参数不改变 Chart 仓库：
 
 ```bash
-sudo bash ./deploy.sh --offline=swr.cn-east-3.myhuaweicloud.com \
-  openbkn install --latest \
+sudo bash ./deploy.sh openbkn-ee install --latest \
+  --registry=swr.cn-east-3.myhuaweicloud.com \
   --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
 ```
 
@@ -40,12 +49,12 @@ export SWR_USER='仓库用户名'
 read -rsp '仓库登录密钥: ' SWR_PASSWORD; echo
 export SWR_PASSWORD
 sudo --preserve-env=SWR_USER,SWR_PASSWORD bash ./deploy.sh \
-  --offline=swr.cn-east-3.myhuaweicloud.com openbkn install --latest \
+  openbkn-ee install --latest --registry=swr.cn-east-3.myhuaweicloud.com \
   --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
 unset SWR_PASSWORD
 ```
 
-需要 Git 检出、`skopeo`、可访问清单对应的 GHCR Chart 仓库和 `--offline` 指定的镜像仓库。未提供环境变量时，私有仓库需先为**运行安装命令的用户**配置 `skopeo login` 凭据。商业 Chart 的版本线必须与商业清单的 platformVersion 一致，release 分支还须与该版本一致；镜像必须有匹配分支和 Chart 版本线的时间戳标签；缺失或无权查询时安装会停止。可选的 `--version_file` 用作组件组成模板，其版本由 `--latest` 重新解析。该模式用于开发测试，版本按组件分别选择，不能证明跨组件兼容性；完全离线交付使用固定清单。
+需要 Git 检出、`skopeo`、可访问清单对应的 GHCR Chart 仓库和选定的镜像仓库。未提供环境变量时，私有仓库需先为**运行安装命令的用户**配置 `skopeo login` 凭据。商业 Chart 的版本线必须与商业清单的 platformVersion 一致，release 分支还须与该版本一致；镜像必须有匹配分支和 Chart 版本线的时间戳标签；缺失或无权查询时安装会停止。可选的 `--version_file` 用作组件组成模板，其版本由 `--latest` 重新解析。该模式用于开发测试，版本按组件分别选择，不能证明跨组件兼容性；完全离线交付使用固定清单。
 
 当前商业清单暂不安装或升级 `kb-api`，也不需要为它提供对象存储配置；集群中已有的知识库不会被卸载。`--commercial-values` 仍可按 release 名称提供其他商业组件的环境配置。
 

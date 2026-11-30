@@ -282,16 +282,16 @@ download_chart_to_cache(){
         self.script.write_text(self.script.read_text().replace(
             '\ninstall_openbkn\n', definitions + '\ninstall_openbkn\n', 1))
 
-    def test_missing_chart_downloads_only_locked_missing_archive(self):
+    def test_offline_missing_chart_never_downloads(self):
         self.mock_downloads()
         (self.charts / 'paid-addon-0.2.2.tgz').unlink()
         result = self.install()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual((self.root / 'downloads').read_text().splitlines(),
-                         ['source', 'paid-addon 0.2.2'])
-        self.assertIn('helm upgrade paid-addon', self.load()['writes'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('paid-addon-0.2.2.tgz', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'downloads').exists())
+        self.assertEqual(self.load()['writes'], [])
 
-    def test_no_charts_directory_uses_cache_and_downloads(self):
+    def test_offline_requires_explicit_charts_directory(self):
         self.mock_downloads()
         cache = self.root / 'cache'
         script = self.script.read_text().replace(
@@ -301,8 +301,42 @@ download_chart_to_cache(){
         script = re.sub(r'_openbkn_resolve_charts_dir\(\)\{[^}]*\}', '', script)
         self.script.write_text(script)
         result = self.install()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--charts_dir', result.stdout + result.stderr)
+        self.assertFalse((self.root / 'downloads').exists())
+        self.assertFalse(cache.exists())
+        self.assertEqual(self.load()['writes'], [])
+
+    def test_latest_still_downloads_only_missing_charts(self):
+        self.mock_downloads()
+        # Stub only remote version discovery; keep real plan compilation,
+        # missing-package detection, downloads and installation rendering.
+        definitions = r'''
+CORE_USE_LATEST_MANIFEST=true
+python3(){
+    if [[ "$1" == */commercial_latest.py ]]; then
+        local out="" i
+        shift
+        while [[ $# -gt 0 ]]; do
+            if [[ "$1" == --out ]]; then out="$2"; shift; fi
+            shift
+        done
+        mkdir -p "$out/commercial"
+        cp "PLACEHOLDER/commercial.json" "$out/commercial/commercial-manifest.json"
+        cp "PLACEHOLDER/profile.json" "$out/commercial/profile.json"
+        cp "PLACEHOLDER/community.yaml" "$out/community.yaml"
+    else
+        command python3 "$@"
+    fi
+}
+'''.replace('PLACEHOLDER', str(self.root))
+        self.script.write_text(self.script.read_text().replace(
+            '\ninstall_openbkn\n', definitions + '\ninstall_openbkn\n', 1))
+        (self.charts / 'paid-addon-0.2.2.tgz').unlink()
+        result = self.install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(list(cache.glob('*.tgz'))), 3)
+        self.assertEqual((self.root / 'downloads').read_text().splitlines(),
+                         ['source', 'paid-addon 0.2.2'])
         self.assertIn('helm upgrade paid-addon', self.load()['writes'])
 
     def test_missing_chart_and_online_mode_fail_before_writes(self):
