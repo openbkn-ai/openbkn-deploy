@@ -35,6 +35,7 @@ source "${SCRIPT_DIR}/scripts/services/opensearch.sh"
 source "${SCRIPT_DIR}/scripts/services/minio.sh"
 source "${SCRIPT_DIR}/scripts/services/openbkn.sh"
 source "${SCRIPT_DIR}/scripts/services/status.sh"
+source "${SCRIPT_DIR}/scripts/lib/infra_install.sh"
 
 usage() {
     echo "Kubernetes Infrastructure Initialization Script"
@@ -82,7 +83,8 @@ usage() {
     echo "                                --commercial-values=<YAML> supplies per-release commercial environment values"
     echo "                                --commercial-manifest=<JSON> overrides the bundled commercial delivery manifest"
     echo "                                --runtime-profile=<JSON> installs a provider delivery profile; later upgrades reuse it"
-    echo "  infra install                Install Kubernetes and platform data services"
+    echo "  infra install [--charts_dir=DIR]  Install Kubernetes and platform data services"
+    echo "                                --offline requires local Charts and pre-installed host tools."
     echo ""
     echo "Examples:"
     echo "  $0 k8s install                # Initialize K8s master node with default settings"
@@ -111,7 +113,7 @@ usage() {
     echo "  $0 ingress-nginx install      # Install ingress-nginx-controller"
     echo "  $0 ingress-nginx uninstall    # Uninstall ingress-nginx-controller"
     echo "  $0 config generate            # Generate/update ~/.openbkn-ai/config.yaml"
-    echo "                                Console admin initial password: prompted on first generation (Enter = random);"
+    echo "                                Console admin initial password: prompted on first openbkn install (Enter = random);"
     echo "                                preset with BKN_SAFE_INITIAL_PASSWORD=...; recorded as bknSafe.initialPassword."
     echo "  $0 infra install             # Install infrastructure only"
     echo ""
@@ -832,11 +834,12 @@ main() {
     if [[ "${module}" == "infra" ]]; then
         case "${action}" in
             install|init)
+                prepare_infra_install "$@" || return 1
                 log_info "=========================================="
                 log_info "  Deploying Infrastructure (K8s + Data Services)"
                 log_info "=========================================="
                 main k8s install || return 1
-                main data-services install
+                main data-services install || return 1
                 show_status
                 log_info "Infrastructure deployment completed!"
                 ;;
@@ -867,7 +870,8 @@ main() {
             install|init)
                 parse_openbkn_args "install" "$@" || return 1
                 _openbkn_prepare_edition "${module}" || return 1
-                confirm_access_address_before_install
+                confirm_access_address_before_install || return 1
+                _openbkn_configure_initial_password_before_install || return 1
                 install_openbkn
                 return $?
                 ;;

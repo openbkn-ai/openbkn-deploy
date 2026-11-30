@@ -854,3 +854,27 @@ The installer creates Deployment/Service/PVC `minio`, a 10Gi claim, and Secret `
 Credentials are generated on first installation, or supplied through `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD`. Retries retain data, capacity, and credentials. Existing services are checked for readiness and reused without adopting resources from Sandbox or another installer. Missing original credentials, ownership conflicts, and API failures stop installation. `MINIO_REQUEST_CPU` and `MINIO_REQUEST_MEMORY` configure initial resource requests; `MINIO_READY_TIMEOUT` defaults to `300s`.
 
 After community application installation, existing OSS provisioning creates/reuses bucket `bkn-oss` and registers default storage. Standalone `minio install` only prepares the storage service. Application removal and `data-services uninstall` retain MinIO, its PVC, and credentials. Automated MinIO uninstall/data cleanup is intentionally unavailable.
+
+### Console administrator initial password
+
+`infra install`, `data-services install`, and `config generate` prepare infrastructure and connection settings without prompting for or generating application passwords. Config regeneration retains an existing `bknSafe.initialPassword`.
+
+`openbkn install` collects the password immediately after access-address confirmation, before remote version resolution or infrastructure installation. On the first install that includes `bkn-safe`, the installer reuses the saved password, then checks `BKN_SAFE_INITIAL_PASSWORD`. Otherwise, an interactive terminal prompts for a hidden password and confirmation; Enter generates a random password. With `-y` or noninteractive input, a missing password is generated automatically. It is saved as `bknSafe.initialPassword` in the configuration file with mode `0600`, without printing its value. Reinstalls and upgrades with an existing `bkn-safe` skip initialization and do not reset the password. The administrator username remains `admin`.
+
+### Offline infrastructure installation
+
+The existing online command remains `bash deploy.sh infra install`. Use the same global offline flag as application installation:
+
+```bash
+bash deploy.sh --offline infra install --charts_dir=/opt/openbkn/charts
+bash deploy.sh --offline=192.168.1.100:5000 infra install \
+  --charts_dir=/opt/openbkn/charts
+```
+
+The default registry is `registry.openbkn.ai:5000`. This kubeadm path requires preinstalled host dependencies: kubeadm, kubelet, kubectl, containerd, runc, Helm 3, crictl, iptables, socat, conntrack, Python 3/PyYAML, OpenSSL, CNI plugins including `/opt/cni/bin/loopback`, and the systemd/kernel/system utilities required by the existing bootstrap. It does not install offline RPM/DEB packages. Prepare containerd registry protocol, certificates and authentication in advance.
+
+Provide complete local archives, including required subcharts: `mariadb-1.0.1.tgz`, `redis-1.11.2.tgz`, `kafka-32.4.3.tgz`, `opensearch-2.36.0.tgz`, and `ingress-nginx-4.13.1.tgz`. Setting `AUTO_INSTALL_INGRESS_NGINX=false` omits its Chart requirement. Component `*_CHART_VERSION` overrides must match both filenames and Chart metadata. MinIO uses the standalone script and needs no Chart.
+
+Retain the bundled `conf/kube-flannel.yml` and `conf/local-path-storage.yaml`; the latter is unnecessary when automatic storage installation is disabled. Preflight reports missing tools, local manifests and invalid/missing Charts before infrastructure installation, with no public download fallback. It does not verify mirrored image availability or node pull permissions.
+
+Mirror images beforehand using `scripts/sync-k8s-images.sh <registry> <exact-k8s-version>` in a connected preparation environment, and check coverage for custom images or versions. Kubernetes uses `<registry>/google_containers`; data services, Flannel and storage use the existing `<registry>/openbkn-ai` paths. Offline bootstrap pins the local `kubeadm version -o short` result instead of resolving a public `stable` version; mirror that exact version. After infrastructure is ready, install applications against the same registry. Infrastructure installation does not prompt for application credentials. Internal registry and Kubernetes API access are still required.

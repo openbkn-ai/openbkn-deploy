@@ -88,8 +88,20 @@ check_prerequisites() {
 
 # Render the kubeadm configuration. A supplied local address pins kubeadm's
 # node-local endpoint as well as the shared control plane endpoint.
+_k8s_bootstrap_version() {
+    local version=stable-1.28
+    if [[ "${OFFLINE_MODE:-false}" == true ]]; then
+        version="$(kubeadm version -o short)" || return 1
+        [[ "${version}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            log_error 'Offline kubeadm requires a concrete installed Kubernetes version.'; return 1;
+        }
+    fi
+    printf '%s' "${version}"
+}
+
 write_kubeadm_config() {
-    local local_address="${1:-}"
+    local local_address="${1:-}" kubernetes_version
+    kubernetes_version="$(_k8s_bootstrap_version)" || return 1
     cat <<EOF
 apiVersion: kubeadm.k8s.io/v1beta3
 kind: InitConfiguration
@@ -105,7 +117,7 @@ nodeRegistration:
 ---
 apiVersion: kubeadm.k8s.io/v1beta3
 kind: ClusterConfiguration
-kubernetesVersion: stable-1.28
+kubernetesVersion: ${kubernetes_version}
 controlPlaneEndpoint: ${API_SERVER_ADVERTISE_ADDRESS}:6443
 networking:
   podSubnet: ${POD_CIDR}
@@ -162,8 +174,10 @@ init_k8s_master() {
     # Pre-pull images before kubeadm init
     log_info "Pre-pulling Kubernetes images from ${IMAGE_REPOSITORY}..."
 
+    local bootstrap_version
+    bootstrap_version="$(_k8s_bootstrap_version)" || return 1
     kubeadm config images pull \
-        --kubernetes-version=stable-1.28 \
+        --kubernetes-version="${bootstrap_version}" \
         --image-repository="${IMAGE_REPOSITORY}" \
         2>&1 || log_warn "Some images may have failed to pull, continuing..."
 
@@ -179,7 +193,7 @@ init_k8s_master() {
     # Create kubeadm config file to specify image repository
     log_info "Creating kubeadm configuration file..."
     mkdir -p /tmp/kubeadm
-    write_kubeadm_config "${explicit_api_address}" > /tmp/kubeadm/config.yaml
+    write_kubeadm_config "${explicit_api_address}" > /tmp/kubeadm/config.yaml || return 1
     
     # Final CRI check before init
     if ! crictl info &>/dev/null; then
