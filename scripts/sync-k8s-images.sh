@@ -93,6 +93,7 @@ OPENSEARCH_IMAGES=(
 
 # Required images for other components
 OTHER_IMAGES=(
+    "openbkn-ai/minio:RELEASE.2025-09-07T16-13-09Z"
     "openbkn-ai/portainer/kubectl-shell:latest"
     "openbkn-ai/library/nginx:1.27-alpine"
     "openbkn-ai/library/python:3.12-alpine"

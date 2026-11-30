@@ -32,6 +32,7 @@ source "${SCRIPT_DIR}/scripts/services/kafka.sh"
 source "${SCRIPT_DIR}/scripts/services/ingress_nginx.sh"
 source "${SCRIPT_DIR}/scripts/services/firewall.sh"
 source "${SCRIPT_DIR}/scripts/services/opensearch.sh"
+source "${SCRIPT_DIR}/scripts/services/minio.sh"
 source "${SCRIPT_DIR}/scripts/services/openbkn.sh"
 source "${SCRIPT_DIR}/scripts/services/status.sh"
 
@@ -60,8 +61,9 @@ usage() {
     echo "  redis uninstall               Uninstall Redis (PVCs will be deleted by default)"
     echo "  kafka install                 Install single-node Kafka"
     echo "  kafka uninstall               Uninstall Kafka (PVCs will be deleted by default)"
-    echo "  data-services install         Install MariaDB, Redis, Kafka, OpenSearch (cluster must exist)"
-    echo "  data-services uninstall       Uninstall those bundles (ingress only if AUTO_INSTALL_INGRESS_NGINX=true)"
+    echo "  minio install                 Install/reuse persistent MinIO (no Chart required)"
+    echo "  data-services install         Install MariaDB, Redis, Kafka, OpenSearch, MinIO (cluster must exist)"
+    echo "  data-services uninstall       Uninstall data bundles, retaining MinIO (ingress if AUTO_INSTALL_INGRESS_NGINX=true)"
     echo "  opensearch install            Install single-node OpenSearch"
     echo "  opensearch enable-snapshots    Configure snapshot storage for an existing release (may restart)"
     echo "  opensearch set-memory <size> Set JVM heap; request is calculated automatically (1Gi|2Gi|4Gi|8Gi|16Gi)"
@@ -704,6 +706,14 @@ main() {
                 usage
                 exit 1
                 ;;
+        esac
+        return 0
+    fi
+
+    if [[ "${module}" == "minio" ]]; then
+        case "${action}" in
+            install|init) install_minio || return 1 ;;
+            *) log_error "Unsupported MinIO action: ${action}; storage is retained on application uninstall."; return 1 ;;
         esac
         return 0
     fi

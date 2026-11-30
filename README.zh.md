@@ -751,3 +751,21 @@ bash scripts/services/openbkn_audit_consumer_test.sh
 四项部署/SLO 阈值（`opensearchCapacityThreshold`、`opensearchHeapThreshold`、`collectorQueueThreshold`、`storagePoolThreshold`）均须填写 `(0, 1]` 内的有限数值，不提供隐式默认值。留空时，依赖预算的配置读取及启用请求不可用，并报告具体配置字段；不会关闭已有采集或中断其他接口。指标端点必须提供 `otelcol_exporter_queue_size` 和大于零的 `otelcol_exporter_queue_capacity`。
 
 每次升级使用同一份持久配置。单次 Helm 覆盖或 `kubectl set env` 无法建立这个配置来源。旧配置应显式补充此块，并在请求启用 Trace/Evidence 前填写四项阈值。同 Chart 版本应用配置变更时，使用 `--force-upgrade`，避免安装器跳过 release。
+
+## MinIO 对象存储
+
+社区完整安装、`data-services install` 和 `infra install` 会准备独立 MinIO，不依赖 Sandbox 或 MinIO Chart。也可单独执行：
+
+```bash
+bash deploy.sh minio install
+# 离线模式：镜像必须预先放入指定仓库，无须 MinIO Chart。
+bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
+```
+
+默认镜像为社区镜像仓库下的 `minio:RELEASE.2025-09-07T16-13-09Z`。`scripts/sync-k8s-images.sh` 包含该镜像；安装脚本不负责推送镜像。可通过 `MINIO_IMAGE` 指定完整镜像，或通过 `MINIO_IMAGE_REGISTRY` 指定仓库；离线模式沿用社区离线仓库规则。私有仓库可用 `MINIO_IMAGE_PULL_SECRET` 引用同命名空间内已准备好的拉取凭据。
+
+默认在 `CORE_NAMESPACE`（默认 `openbkn`）创建 `minio` Deployment、Service、10Gi PVC，以及 `openbkn-minio-auth` Secret。需要默认 StorageClass，或设置 `MINIO_STORAGE_CLASS`；本地目录由对应存储提供器管理。可用 `MINIO_STORAGE_SIZE` 设置首次创建的容量，`MINIO_NAMESPACE` 覆盖独立安装的命名空间。应用需要与 MinIO 位于同一命名空间。
+
+凭据首次安装时生成；也可通过 `MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD` 预先传入。重复执行保留已有数据、容量和凭据；已有 Service 时检查就绪后复用，不接管 Sandbox 等其他安装器的资源。缺少原凭据、资源归属冲突或 API 查询失败时停止，不自动重建。`MINIO_REQUEST_CPU`、`MINIO_REQUEST_MEMORY` 可设置首次创建的资源请求，`MINIO_READY_TIMEOUT` 默认 `300s`。
+
+社区应用安装结束后，已有 OSS 初始化流程会创建/复用 `bkn-oss` bucket，并注册默认存储。单独执行 `minio install` 只准备存储服务。应用卸载及 `data-services uninstall` 保留 MinIO、PVC 和凭据；暂不提供 MinIO 自动卸载或数据清理命令。
