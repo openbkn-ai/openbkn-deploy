@@ -252,9 +252,20 @@ done
     source "${ROOT}/deploy.sh"
     parse_openbkn_args() { :; }
     confirm_access_address_before_install() { :; }
+    # This contract covers CLI error propagation, not interactive setup. Keep
+    # the new credential boundary away from real config, Helm and PyYAML.
+    _openbkn_configure_initial_password_before_install() { :; }
     install_openbkn() { return 17; }
     result=0
     main openbkn install || result=$?
     [[ "${result}" -eq 17 ]]
+
+    # A preparation failure must stop before the application installer runs.
+    installer_called=false
+    _openbkn_configure_initial_password_before_install() { return 23; }
+    install_openbkn() { installer_called=true; }
+    result=0
+    main openbkn install || result=$?
+    [[ "${result}" -ne 0 && "${installer_called}" == false ]]
 )
 echo 'openbkn_audit_consumer_test: PASS'
