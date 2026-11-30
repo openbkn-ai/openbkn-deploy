@@ -500,32 +500,15 @@ DEP_EOF
 )
     fi
 
-    # Platform initial password for bkn-safe (seeded admin + users created
-    # without an explicit password). Chosen once per install and preserved
-    # across config regenerations; the core installer passes it to the bkn-safe
-    # chart. Precedence: already recorded > BKN_SAFE_INITIAL_PASSWORD env >
-    # interactive prompt (TTY, not -y) > random. No baked-in default anywhere.
-    local bkn_safe_initial_password
-    bkn_safe_initial_password="$(config_yaml_top_field bknSafe initialPassword)"
-    if [[ -z "${bkn_safe_initial_password}" ]]; then
-        bkn_safe_initial_password="${BKN_SAFE_INITIAL_PASSWORD:-}"
-    fi
-    if [[ -z "${bkn_safe_initial_password}" && -t 0 && "${ASSUME_YES:-false}" != "true" ]]; then
-        local _pw1 _pw2
-        read -r -s -p "Console admin initial password [Enter = random 8 chars]: " _pw1
-        echo "" >&2
-        if [[ -n "${_pw1}" ]]; then
-            read -r -s -p "Confirm password: " _pw2
-            echo "" >&2
-            if [[ "${_pw1}" == "${_pw2}" ]]; then
-                bkn_safe_initial_password="${_pw1}"
-            else
-                log_warn "Passwords do not match — generating a random one instead."
-            fi
-        fi
-    fi
-    if [[ -z "${bkn_safe_initial_password}" ]]; then
-        bkn_safe_initial_password="$(generate_random_password 8)"
+    # Infrastructure/config generation never initializes application credentials.
+    # Preserve the exact YAML scalar (including quoted spaces) if already saved.
+    local bkn_safe_password_line=""
+    if [[ -f "${out}" ]]; then
+        bkn_safe_password_line="$(awk '
+            /^bknSafe:/ {inside=1; next}
+            inside && /^[^[:space:]#]/ {exit}
+            inside && /^  initialPassword:/ {print; exit}
+        ' "${out}")"
     fi
     local bkn_safe_block
     bkn_safe_block=$(cat <<'BKNSAFE_ON'
@@ -535,9 +518,10 @@ bknSafe:
   url: http://bkn-safe:3000
 BKNSAFE_ON
 )
-    bkn_safe_block="${bkn_safe_block}
-  # Platform initial password (admin first login + users created without one).
-  initialPassword: $(yaml_quote "${bkn_safe_initial_password}")"
+    if [[ -n "${bkn_safe_password_line}" ]]; then
+        bkn_safe_block="${bkn_safe_block}
+${bkn_safe_password_line}"
+    fi
 
     local observability_block
     observability_block="$(_config_observability_block "${out}")"

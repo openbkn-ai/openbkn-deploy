@@ -769,3 +769,38 @@ bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
 凭据首次安装时生成；也可通过 `MINIO_ROOT_USER`、`MINIO_ROOT_PASSWORD` 预先传入。重复执行保留已有数据、容量和凭据；已有 Service 时检查就绪后复用，不接管 Sandbox 等其他安装器的资源。缺少原凭据、资源归属冲突或 API 查询失败时停止，不自动重建。`MINIO_REQUEST_CPU`、`MINIO_REQUEST_MEMORY` 可设置首次创建的资源请求，`MINIO_READY_TIMEOUT` 默认 `300s`。
 
 社区应用安装结束后，已有 OSS 初始化流程会创建/复用 `bkn-oss` bucket，并注册默认存储。单独执行 `minio install` 只准备存储服务。应用卸载及 `data-services uninstall` 保留 MinIO、PVC 和凭据；暂不提供 MinIO 自动卸载或数据清理命令。
+
+### 控制台管理员初始密码
+
+`infra install`、`data-services install` 和 `config generate` 只准备基础设施及连接配置，不询问或生成业务初始密码；重新生成配置会保留已有的 `bknSafe.initialPassword`。
+
+`openbkn install` 在确认访问地址后、查询远程版本及安装基础设施前处理密码。首次安装 `bkn-safe` 时，优先沿用配置中的密码，其次使用 `BKN_SAFE_INITIAL_PASSWORD`；否则在交互终端隐藏输入并二次确认，回车生成随机密码。`-y` 或非交互执行时自动生成随机密码。密码写入配置文件的 `bknSafe.initialPassword`，权限为 `0600`，不在终端显示。已有 `bkn-safe` 的重装或升级跳过初始化，不询问或重置密码。管理员用户名仍为 `admin`。
+
+### 基础设施离线安装
+
+在线安装仍使用 `bash deploy.sh infra install`。离线模式与 `openbkn install` 一样，将全局 `--offline` 放在模块名前，并指定本地 Chart 目录：
+
+```bash
+# 默认镜像仓库 registry.openbkn.ai:5000
+bash deploy.sh --offline infra install --charts_dir=/opt/openbkn/charts
+
+# 自定义内网镜像仓库
+bash deploy.sh --offline=192.168.1.100:5000 infra install \
+  --charts_dir=/opt/openbkn/charts
+```
+
+这一路径使用 kubeadm，要求提前安装主机依赖，不负责导入 RPM/DEB 或自动安装离线软件包。需要 kubeadm、kubelet、kubectl、containerd、runc、Helm 3、crictl、iptables、socat、conntrack、Python 3/PyYAML、OpenSSL，以及 `/opt/cni/bin/loopback` 等 CNI 插件；主机还需具备现有安装脚本要求的 systemd、内核和基础系统工具。containerd 须已配置可访问内网仓库的协议、证书及认证。
+
+Chart 目录中须提供下面的完整归档（包括所需子 Chart），默认版本如下。若通过环境变量调整组件的 `*_CHART_VERSION`，归档文件名与内部 `Chart.yaml` 版本必须同步一致：
+
+- `mariadb-1.0.1.tgz`
+- `redis-1.11.2.tgz`
+- `kafka-32.4.3.tgz`
+- `opensearch-2.36.0.tgz`
+- `ingress-nginx-4.13.1.tgz`（`AUTO_INSTALL_INGRESS_NGINX=false` 时不需要）
+
+MinIO 继续由脚本直接安装，无须 Chart。仓库内的 `conf/kube-flannel.yml`、`conf/local-path-storage.yaml` 必须随交付物保留，关闭自动存储安装时不检查后者。脚本在安装前汇总检查工具、版本、Chart 内容和本地清单；不完整则停止，不回退到公网获取缺失文件。检查不验证镜像是否已在仓库中或节点实际拉取权限，需在交付前验证。
+
+镜像应预先同步到内网仓库。可在有网的准备环境运行 `scripts/sync-k8s-images.sh <仓库地址> <K8s精确版本>`，并核对自定义镜像及版本的覆盖情况。K8s 镜像沿用 `<仓库>/google_containers`，数据服务及 Flannel/存储镜像沿用 `<仓库>/openbkn-ai` 的路径规则。离线初始化使用本机 `kubeadm version -o short` 的精确版本，不查询公网 `stable` 版本；同步镜像时须使用相同版本。
+
+基础设施安装完成后，再使用同一镜像仓库执行 `openbkn install`。基础设施步骤不询问业务初始密码。此离线流程仍会访问内网镜像仓库及 Kubernetes API，原在线命令行为保持不变。

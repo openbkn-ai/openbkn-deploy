@@ -549,10 +549,51 @@ _bkn_safe_usable_instance_id() {
     return 0
 }
 
+# Complete operator input before resolving remote versions or bootstrapping infra.
+_openbkn_configure_initial_password_before_install() {
+    local namespace installed=false manifest releases name
+    namespace="$(_openbkn_resolve_target_namespace)"
+    if _openbkn_release_exists bkn-safe "${namespace}"; then
+        installed=true
+    fi
+    manifest="${CORE_VERSION_MANIFEST_FILE:-}"
+    if [[ -z "${manifest}" ]]; then
+        if [[ "${CORE_USE_LATEST_MANIFEST:-false}" == true ]]; then
+            manifest="${SCRIPT_DIR}/scripts/bkn-foundry.template.yaml"
+        else
+            manifest="$(resolve_embedded_release_manifest bkn-foundry "${HELM_CHART_VERSION:-}")"
+            [[ -n "${manifest}" ]] || manifest="$(resolve_latest_embedded_release_manifest bkn-foundry)"
+            [[ -n "${manifest}" ]] || manifest="${SCRIPT_DIR}/scripts/bkn-foundry.template.yaml"
+        fi
+    fi
+    releases="$(get_release_manifest_release_names "${manifest}" bkn-foundry)" || return 1
+    local -a names=()
+    while IFS= read -r name; do names+=("${name}"); done <<< "${releases}"
+    _openbkn_prepare_initial_password "${installed}" "${names[@]}"
+}
+
+# Called only for a new bkn-safe application release, never by infra/config.
+_openbkn_prepare_initial_password() {
+    local installed="$1"
+    shift
+    if [[ "${installed}" == "true" ]]; then
+        log_info "Existing bkn-safe: retaining administrator account settings; no password initialization prompt."
+        return 0
+    fi
+    local release selected=false
+    for release in "$@"; do
+        [[ "${release}" != "bkn-safe" ]] || selected=true
+    done
+    [[ "${selected}" == "true" ]] || return 0
+    local -a args=("${CONFIG_YAML_PATH}")
+    [[ "${ASSUME_YES:-false}" != "true" ]] || args+=(--yes)
+    python3 "${SCRIPT_DIR}/scripts/lib/initial_password.py" "${args[@]}"
+}
+
 # Per-release extra values, filled into CORE_RELEASE_EXTRA_SETS (--set) and
 # CORE_RELEASE_EXTRA_SET_STRINGS (--set-string).
 # bkn-safe: pass the per-install platform initial password recorded in
-# config.yaml by generate_config_yaml (seeded admin + users created without an
+# config.yaml during application installation (seeded admin + users created without an
 # explicit password — no baked-in default), plus the license instance identity.
 # Applied BEFORE CORE_SET_VALUES so an explicit --set config.initialPassword=...
 # still wins.
@@ -2596,6 +2637,7 @@ _install_openbkn_impl() {
 
     local -a release_names=()
     bkn_mapfile_compat release_names _openbkn_release_names
+
 
     _openbkn_prepare_runtime_profile "${namespace}" "${release_names[@]}" || return 1
     if [[ -f "${_OPENBKN_RUNTIME_DIR:-}/profile.json" ]]; then

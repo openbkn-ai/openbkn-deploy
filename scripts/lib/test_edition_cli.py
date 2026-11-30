@@ -28,6 +28,7 @@ class EditionCliTest(unittest.TestCase):
 source "$1/deploy.sh"
 shift
 confirm_access_address_before_install(){ echo PROMPT; }
+_openbkn_configure_initial_password_before_install(){ echo PASSWORD_PROMPT; }
 install_openbkn(){
     printf 'INSTALL|%s|%s|%s|%s|%s|%s\\n' "$CORE_COMMERCIAL_MANIFEST" "$CORE_VERSION_MANIFEST_FILE" "$OFFLINE_MODE" "$OFFLINE_REGISTRY" "$CORE_USE_LATEST_MANIFEST" "$CORE_LOCAL_CHARTS_DIR"
 }
@@ -62,6 +63,7 @@ OFFLINE_REGISTRY=registry.openbkn.ai:5000
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(message, result.stdout + result.stderr)
         self.assertNotIn('PROMPT', result.stdout)
+        self.assertNotIn('PASSWORD_PROMPT', result.stdout)
         self.assertNotIn('INSTALL|', result.stdout)
         self.assertNotIn('UNEXPECTED_', result.stdout)
 
