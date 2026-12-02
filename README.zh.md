@@ -778,6 +778,9 @@ bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
 
 ### 基础设施离线安装
 
+已有在线 infra 执行 `--offline infra install` 时，会在安装检查后把已知基础组件的公网镜像地址替换为离线仓库地址，保留镜像版本及 Helm values。切换前通过 CRI 检查目标镜像；缺少镜像时停止。原 values、工作负载和静态 Pod 清单备份到 `/var/tmp/offline-infra-*`，目录仅 root 可读。数据服务和控制面会依次重启。控制面静态清单只处理执行主机上的 `/etc/kubernetes/manifests`；多控制面节点需分别执行。自定义公网镜像映射不在自动处理范围内。
+
+
 离线模式会为 containerd 1.x/2.x 启用对应 CRI 插件的仓库 hosts 目录，保留已有 hosts.toml 和自定义目录。新建的仓库配置默认使用 HTTP；HTTPS 仓库可设置 `OFFLINE_REGISTRY_SCHEME=https`，证书及认证需提前准备。在线模式不应用这项离线仓库配置。
 
 

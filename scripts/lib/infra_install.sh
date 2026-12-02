@@ -1,6 +1,15 @@
 # Copyright openbkn.ai
 # Licensed under the OpenBKN License. See LICENSE-OPENBKN.txt in the project root.
 
+# Reconcile existing infrastructure only when offline mode is requested.
+reconcile_offline_infra_images() {
+    [[ "${OFFLINE_MODE}" == true ]] || return 0
+    local charts
+    charts="$(python3 -c 'import json,sys; print(json.dumps(dict(zip(("mariadb","redis","kafka","opensearch"),sys.argv[1:]))))' "${MARIADB_CHART_TGZ}" "${REDIS_CHART_TGZ}" "${KAFKA_CHART_TGZ}" "${OPENSEARCH_CHART_TGZ}")" || return 1
+    OFFLINE_INFRA_CHARTS="${charts}" OFFLINE_REGISTRY="${OFFLINE_REGISTRY}" RESOURCE_NAMESPACE="${RESOURCE_NAMESPACE}" CORE_NAMESPACE="${CORE_NAMESPACE:-openbkn}" MINIO_NAMESPACE="${MINIO_NAMESPACE:-}" \
+        python3 "${SCRIPT_DIR}/scripts/lib/offline_infra_images.py"
+}
+
 # Only local validation and variable binding; no host or cluster writes.
 prepare_infra_install() {
     local charts_dir="" arg component prefix archive metadata failed=false bin
