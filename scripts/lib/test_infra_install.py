@@ -80,13 +80,20 @@ main() {
         self.run_case('--offline=internal.test:5000 infra install --charts_dir "$CHARTS"')
         self.assertIn('k8s:true:internal.test:5000', self.calls())
 
+    def test_offline_defaults_to_bundled_charts_without_socat(self):
+        result = self.run_case('--offline infra install', 'MISSING_BIN=socat')
+        self.assertIn('socat', result.stdout)
+        self.assertIn('k8s:true:registry.openbkn.ai:5000', self.calls())
+        for name, version in VERSIONS.items():
+            self.assertIn(str(ROOT / 'charts' / f'{name}-{version}.tgz'), self.calls())
+
     def test_online_without_directory_retains_original_behavior(self):
         self.run_case('infra install')
         self.assertIn('k8s:false:', self.calls())
         self.assertIn(str(ROOT / 'charts/mariadb-1.0.1.tgz'), self.calls())
 
     def test_missing_chart_directory_and_unknown_arguments_fail_before_writes(self):
-        for args in ('--offline infra install', '--offline infra install --charts_dir',
+        for args in ('--offline infra install --charts_dir',
                      '--offline infra install --charts_dir=/absent', 'infra install --unknown',
                      '--offline=https://bad.test infra install --charts_dir="$CHARTS"'):
             with self.subTest(args=args):
