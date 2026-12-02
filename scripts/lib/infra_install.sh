@@ -51,9 +51,6 @@ prepare_infra_install() {
         fi
         if ! _k8s_ensure_cni_bin_plugins; then failed=true; fi
         if ! bkn_require_supported_helm; then failed=true; fi
-        if ! python3 -c 'import yaml' >/dev/null 2>&1; then
-            log_error 'Offline prerequisite missing: Python 3 PyYAML'; failed=true
-        fi
         if [[ ! -s "${FLANNEL_MANIFEST_PATH}" ]]; then
             log_error "Missing local Flannel manifest: ${FLANNEL_MANIFEST_PATH}"; failed=true
         fi
@@ -78,11 +75,11 @@ prepare_infra_install() {
             fi
             # Inspect only this local archive. Never resolve a remote Chart.
             if ! metadata="$(helm show chart "${archive}" 2>/dev/null)" ||
-                ! printf '%s' "${metadata}" | python3 -c '
-import sys,yaml
-v=yaml.safe_load(sys.stdin)
-sys.exit(0 if isinstance(v,dict) and v.get("name")==sys.argv[1] and str(v.get("version"))==sys.argv[2] else 1)
-' "${component}" "${!arg}" >/dev/null 2>&1; then
+                ! printf '%s' "${metadata}" | awk -v name="${component}" -v version="${!arg}" '
+                    $1 == "name:" { gsub(/\047|\042/, "", $2); actual_name=$2 }
+                    $1 == "version:" { gsub(/\047|\042/, "", $2); actual_version=$2 }
+                    END { exit !(actual_name == name && actual_version == version) }
+                '; then
                 log_error "Invalid Chart or mismatched name/version: ${archive}"; failed=true; continue
             fi
             printf -v "${prefix}_CHART_TGZ" '%s' "${archive}"
