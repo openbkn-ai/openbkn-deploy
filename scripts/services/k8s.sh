@@ -904,7 +904,8 @@ EOF
         [[ "${registry_scheme}" == http || "${registry_scheme}" == https ]] || {
             log_error 'OFFLINE_REGISTRY_SCHEME must be http or https'; return 1;
         }
-        registry_hosts_dir="$(python3 "${SCRIPT_DIR}/scripts/lib/containerd_registry.py" /etc/containerd/config.toml)" || return 1
+        source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh"
+        registry_hosts_dir="$(configure_containerd_registry_path /etc/containerd/config.toml)" || return 1
         mkdir -p "${registry_hosts_dir}/${OFFLINE_REGISTRY}" || return 1
         if [[ ! -f "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" ]]; then
             cat > "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" <<EOF
