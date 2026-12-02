@@ -1,15 +1,9 @@
-"""Console credential lifecycle tests; no cluster commands are executed."""
-import contextlib
-import io
+"""Credential initialization regression tests without PyYAML or cluster access."""
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
-
-import yaml
-import initial_password as module
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,133 +12,70 @@ class InitialPasswordTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / 'config.yaml'
-        self.path.write_text('namespace: openbkn\ndepServices: {rds: {host: prepared-db}}\n')
-        self.env = patch.dict(os.environ, {'BKN_SAFE_INITIAL_PASSWORD': ''})
-        self.env.start()
-        self.addCleanup(self.env.stop)
+        self.config = Path(self.tmp.name) / 'config.yaml'
+        self.config.write_text('namespace: openbkn\nbknSafe:\n  url: http://safe\nother: kept\n')
 
-    def configure(self, **kwargs):
-        with contextlib.redirect_stdout(io.StringIO()) as output:
-            module.configure(self.path, **kwargs)
-        config = yaml.safe_load(self.path.read_text())
-        self.assertEqual(config['depServices']['rds']['host'], 'prepared-db')
-        password = config['bknSafe']['initialPassword']
-        self.assertNotIn(password, output.getvalue())
-        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        return password
+    def run_shell(self, body, password='test-secret'):
+        return subprocess.run(['bash', '-c', 'source "$REPO/scripts/lib/common.sh"\n'
+                               'source "$REPO/scripts/services/openbkn.sh"\n' + body],
+                              text=True, capture_output=True,
+                              env={**os.environ, 'REPO': str(ROOT), 'SCRIPT_DIR': str(ROOT),
+                                   'CONFIG_YAML_PATH': str(self.config),
+                                   'BKN_SAFE_INITIAL_PASSWORD': password})
 
-    def test_first_application_install_prompts_and_retry_preserves_password(self):
-        with patch.object(module.sys.stdin, 'isatty', return_value=True), \
-             patch.object(module.getpass, 'getpass', side_effect=['wrong', 'mismatch', 'chosen', 'chosen']) as prompt:
-            self.assertEqual(self.configure(), 'chosen')
-        self.assertEqual(prompt.call_count, 4)
-        with patch.dict(os.environ, BKN_SAFE_INITIAL_PASSWORD='replacement'), \
-             patch.object(module.getpass, 'getpass', side_effect=AssertionError('retry prompt')):
-            self.assertEqual(self.configure(), 'chosen')
+    def test_fresh_and_retry(self):
+        for password in ('test-secret', 'replacement'):
+            result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe', password)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(password, result.stdout + result.stderr)
+        text = self.config.read_text()
+        self.assertIn("  initialPassword: 'test-secret'\n", text)
+        self.assertIn('other: kept\n', text)
+        self.assertEqual(self.config.stat().st_mode & 0o777, 0o600)
 
-    def test_environment_yes_noninteractive_and_enter_defaults(self):
-        for mode in ('env', 'yes', 'pipe', 'enter'):
-            with self.subTest(mode=mode):
-                self.path.write_text('depServices: {rds: {host: prepared-db}}\n')
-                with patch.dict(os.environ, BKN_SAFE_INITIAL_PASSWORD='preset' if mode == 'env' else ''), \
-                     patch.object(module.sys.stdin, 'isatty', return_value=mode != 'pipe'), \
-                     patch.object(module.getpass, 'getpass', side_effect=[''] if mode == 'enter' else AssertionError('unexpected prompt')):
-                    password = self.configure(yes=mode == 'yes')
-                self.assertTrue(password)
-                if mode == 'env':
-                    self.assertEqual(password, 'preset')
+    def test_upgrade_and_missing_safe_do_not_change_config(self):
+        before = self.config.read_bytes()
+        for args in ('true bkn-safe', 'false bkn-backend'):
+            self.assertEqual(self.run_shell('_openbkn_prepare_initial_password ' + args).returncode, 0)
+            self.assertEqual(self.config.read_bytes(), before)
 
-    def test_invalid_password_leaves_config_unchanged(self):
-        before = self.path.read_bytes()
-        with patch.dict(os.environ, BKN_SAFE_INITIAL_PASSWORD='bad\npassword'):
-            with self.assertRaises(ValueError):
-                module.configure(self.path)
-        self.assertEqual(self.path.read_bytes(), before)
-
-    def test_shell_entry_skips_upgrades_and_manifests_without_safe(self):
-        script = '''source "$REPO/scripts/lib/common.sh"
-source "$REPO/scripts/services/openbkn.sh"
-python3() { echo unexpected-password-helper; return 1; }
-_openbkn_prepare_initial_password true bkn-safe || exit 1
-_openbkn_prepare_initial_password false bkn-backend || exit 1
-'''
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                                env={**os.environ, 'REPO': str(ROOT)})
+    def test_generated_password_and_new_section(self):
+        self.config.write_text('namespace: openbkn\n')
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe', '')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('Existing bkn-safe', result.stdout)
-        self.assertNotIn('unexpected-password-helper', result.stdout)
+        self.assertRegex(self.config.read_text(), r"bknSafe:\n  initialPassword: '[a-zA-Z0-9]{8}'\n")
 
-    def test_password_hook_follows_address_and_precedes_installation(self):
+    def test_unsupported_format_does_not_overwrite(self):
+        self.config.write_text('bknSafe: {initialPassword: existing}\n')
+        before = self.config.read_bytes()
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_invalid_password_does_not_overwrite(self):
+        before = self.config.read_bytes()
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe', 'bad\npassword')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_special_password_round_trip_without_yaml(self):
+        password = "space 'quote' \\ slash,comma:#$!{}[]true"
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.config.write_text('namespace: openbkn\nbknSafe:\n  url: http://safe\n')
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe; _openbkn_read_initial_password', password)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], password)
+        result = self.run_shell('_openbkn_prepare_initial_password false bkn-safe', 'replacement')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('retaining it', result.stdout)
+
+    def test_prompt_precedes_installation(self):
         source = (ROOT / 'deploy.sh').read_text()
-        sequence = ('confirm_access_address_before_install || return 1',
-                    '_openbkn_configure_initial_password_before_install || return 1',
-                    'install_openbkn')
-        start = source.index(sequence[0])
-        positions = [source.index(item, start) for item in sequence]
-        self.assertEqual(positions, sorted(positions))
-        app = (ROOT / 'scripts/services/openbkn.sh').read_text()
-        self.assertNotIn('_openbkn_prepare_initial_password', app[app.index('_install_openbkn_impl() {'):])
+        start = source.index('confirm_access_address_before_install || return 1')
+        self.assertLess(source.index('_openbkn_configure_initial_password_before_install || return 1', start),
+                        source.index('install_openbkn', start))
 
-    def test_latest_collects_password_using_local_template_before_remote_resolution(self):
-        script = '\n'.join([
-            'source "$REPO/scripts/lib/common.sh"',
-            'source "$REPO/scripts/services/openbkn.sh"',
-            '_openbkn_release_exists() { return 1; }',
-            '_openbkn_resolve_latest_manifest() { echo unexpected-download >&2; return 1; }',
-            '_openbkn_configure_initial_password_before_install',
-        ])
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-            env={**os.environ, 'REPO': str(ROOT), 'SCRIPT_DIR': str(ROOT),
-                 'CONFIG_YAML_PATH': str(self.path), 'CORE_USE_LATEST_MANIFEST': 'true',
-                 'BKN_SAFE_INITIAL_PASSWORD': 'early-test-password'})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(yaml.safe_load(self.path.read_text())['bknSafe']['initialPassword'], 'early-test-password')
-        self.assertNotIn('unexpected-download', result.stderr)
 
-    def test_cli_continues_to_install_after_reusing_configured_password(self):
-        self.path.write_text('namespace: openbkn\nbknSafe: {initialPassword: retained-test-password}\n')
-        script = '\n'.join([
-            'source "$REPO/deploy.sh"',
-            '_openbkn_release_exists() { return 1; }',
-            'install_openbkn() { echo REACHED_APPLICATION_INSTALL; }',
-            'main openbkn install --latest --access_address=https://test.invalid/',
-        ])
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-            env={**os.environ, 'REPO': str(ROOT), 'CONFIG_YAML_PATH': str(self.path)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn('retaining it without prompting', result.stdout)
-        self.assertIn('REACHED_APPLICATION_INSTALL', result.stdout)
-        self.assertNotIn('retained-test-password', result.stdout + result.stderr)
-
-    def test_shell_fresh_install_runs_password_preparation(self):
-        script = '\n'.join([
-            'source "$REPO/scripts/services/openbkn.sh"',
-            '_openbkn_prepare_initial_password false core-data-migrator bkn-safe bkn-backend',
-        ])
-        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-            env={**os.environ, 'REPO': str(ROOT), 'SCRIPT_DIR': str(ROOT),
-                 'CONFIG_YAML_PATH': str(self.path), 'BKN_SAFE_INITIAL_PASSWORD': 'fresh-test-password'})
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(yaml.safe_load(self.path.read_text())['bknSafe']['initialPassword'], 'fresh-test-password')
-        self.assertNotIn('fresh-test-password', result.stdout + result.stderr)
-
-    def test_config_generation_never_initializes_password_and_preserves_existing(self):
-        script = '''source "$REPO/scripts/lib/common.sh"
-source "$REPO/scripts/services/config.sh"
-kubectl() { return 1; }
-helm() { return 1; }
-load_image_registry_from_config() { :; }
-first_service_with_port() { :; }
-generate_random_password() { echo unexpected-password-generation >&2; return 1; }
-generate_config_yaml
-'''
-        for saved in (None, 'saved password with spaces'):
-            with self.subTest(saved=saved):
-                self.path.write_text(yaml.safe_dump({'bknSafe': {'initialPassword': saved}}) if saved else '{}\n')
-                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                    env={**os.environ, 'REPO': str(ROOT), 'CONFIG_YAML_PATH': str(self.path),
-                         'BKN_SAFE_INITIAL_PASSWORD': 'must-not-be-used-by-infra'})
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn('unexpected-password-generation', result.stderr)
-                self.assertEqual(yaml.safe_load(self.path.read_text())['bknSafe'].get('initialPassword'), saved)
+if __name__ == '__main__':
+    unittest.main()

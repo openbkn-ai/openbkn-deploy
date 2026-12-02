@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
-import yaml
+import re
 
 PREFIXES = ('swr.cn-east-3.myhuaweicloud.com/openbkn-ai', 'ghcr.io/openbkn-ai',
             'registry.aliyuncs.com/google_containers', 'registry.k8s.io')
@@ -45,6 +45,37 @@ def images(obj):
     return result
 
 
+def read_manifest(path):
+    # kubectl uses Kubernetes' YAML decoder. This creates no cluster resource.
+    return json.loads(run('kubectl', 'create', '--dry-run=client', '--validate=false',
+                          '-f', str(path), '-o', 'json'))
+
+
+def rewrite_image_values(value, registry, image_field=False):
+    # Do not rewrite credentials or arbitrary business configuration strings.
+    if isinstance(value, dict):
+        return {k: rewrite_image_values(v, registry,
+                image_field or k.lower() in ('image', 'imageregistry', 'dockerregistry'))
+                for k, v in value.items()}
+    if isinstance(value, list):
+        return [rewrite_image_values(v, registry, image_field) for v in value]
+    return rewrite(value, registry) if image_field else value
+
+
+def image_set_args(old, new, path=''):
+    result = []
+    if isinstance(old, dict):
+        for key in old:
+            escaped = re.sub(r'([\\.\[\],])', r'\\\1', key)
+            result.extend(image_set_args(old[key], new[key], path + ('.' if path else '') + escaped))
+    elif isinstance(old, list):
+        for index, value in enumerate(old):
+            result.extend(image_set_args(value, new[index], path + '[' + str(index) + ']'))
+    elif old != new:
+        result.extend(['--set-string', path + '=' + new.replace('\\', '\\\\').replace(',', '\\,')])
+    return result
+
+
 def main():
     registry = os.environ['OFFLINE_REGISTRY'].rstrip('/')
     charts = json.loads(os.environ['OFFLINE_INFRA_CHARTS'])
@@ -59,19 +90,27 @@ def main():
         if release['status'] != 'deployed':
             raise RuntimeError(f'{ns}/{name}: release is not deployed; recover it before offline migration')
         chart = charts[name]
-        metadata = yaml.safe_load(run('helm', 'show', 'chart', chart))
-        if release['chart'] != metadata['name'] + '-' + str(metadata['version']):
+        metadata = run('helm', 'show', 'chart', chart)
+        def field(name):
+            match = re.search(r'^' + name + r':\s*[\"\']?([^\s\"\']+)', metadata, re.M)
+            if not match:
+                raise RuntimeError('Missing Chart metadata field: ' + name)
+            return match.group(1)
+        if release['chart'] != field('name') + '-' + field('version'):
             raise RuntimeError(f'{ns}/{name}: local Chart version differs from installed Chart; provide the matching archive')
-        old = yaml.safe_load(run('helm', 'get', 'values', name, '-n', ns, '-a', '-o', 'yaml'))
-        new = rewrite(old, registry)
+        old = json.loads(run('helm', 'get', 'values', name, '-n', ns, '-a', '-o', 'json')) or {}
+        new = rewrite_image_values(old, registry)
         if old == new:
             continue
-        old_path = backup / f'{ns}-{name}-values.yaml'
-        old_path.write_text(yaml.safe_dump(old))
-        new_path = backup / f'{ns}-{name}-offline.yaml'
-        new_path.write_text(yaml.safe_dump(new))
-        rendered = list(yaml.safe_load_all(run('helm', 'template', name, chart, '-n', ns, '-f', str(new_path))))
-        releases.append((name, ns, chart, new_path, rendered))
+        old_path = backup / f'{ns}-{name}-values.json'
+        old_path.write_text(json.dumps(old))
+        new_path = backup / f'{ns}-{name}-offline.json'
+        new_path.write_text(json.dumps(new))
+        image_args = image_set_args(old, new)
+        rendered_path = backup / f'{ns}-{name}-rendered.yaml'
+        rendered_path.write_text(run('helm', 'template', name, chart, '-n', ns, '-f', str(old_path), *image_args))
+        rendered = read_manifest(rendered_path)
+        releases.append((name, ns, chart, image_args, rendered))
 
     resources = []
     allowed = {('kube-system', 'coredns'), ('kube-system', 'kube-proxy'),
@@ -94,7 +133,7 @@ def main():
 
     static = []
     for path in sorted(Path('/etc/kubernetes/manifests').glob('*.yaml')):
-        obj = yaml.safe_load(path.read_text())
+        obj = read_manifest(path)
         if not isinstance(obj, dict) or obj.get('kind') != 'Pod':
             continue
         new = json.loads(json.dumps(obj))
@@ -127,9 +166,9 @@ def main():
         print('[INFO] Checking offline image: ' + image, flush=True)
         subprocess.run(['crictl', 'pull', image], check=True, stdout=subprocess.DEVNULL)
 
-    for name, ns, chart, values, _ in releases:
+    for name, ns, chart, image_args, _ in releases:
         print(f'[INFO] Switching {ns}/{name} to offline images', flush=True)
-        subprocess.run(['helm', 'upgrade', name, chart, '-n', ns, '--reuse-values', '-f', str(values), '--wait', '--timeout=600s'], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['helm', 'upgrade', name, chart, '-n', ns, '--reuse-values', *image_args, '--wait', '--timeout=600s'], check=True, stdout=subprocess.DEVNULL)
     for ns, name, data in configmaps:
         subprocess.run(['kubectl', 'patch', 'configmap', name, '-n', ns, '--type=merge', '-p', json.dumps({'data': data})], check=True)
     for kind, ns, name, spec in resources:
@@ -139,7 +178,8 @@ def main():
     for path, obj in static:
         # Keep backups outside the kubelet manifest directory.
         with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.', delete=False) as stream:
-            yaml.safe_dump(obj, stream)
+            # Kubernetes accepts JSON manifests; let kubectl handle YAML decoding.
+            json.dump(obj, stream)
         os.chmod(stream.name, path.stat().st_mode & 0o777)
         os.replace(stream.name, path)
         deadline = time.monotonic() + 180
