@@ -863,6 +863,9 @@ After community application installation, existing OSS provisioning creates/reus
 
 ### Offline infrastructure installation
 
+Offline mode enables the registry hosts directory for the containerd 1.x/2.x CRI plugin, preserving existing hosts.toml files and custom directories. Newly created registry entries use HTTP by default; set `OFFLINE_REGISTRY_SCHEME=https` for HTTPS and prepare certificates and authentication beforehand. Online mode does not apply this offline registry configuration.
+
+
 The existing online command remains `bash deploy.sh infra install`. Use the same global offline flag as application installation:
 
 ```bash
