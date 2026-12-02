@@ -795,7 +795,7 @@ bash deploy.sh --offline=192.168.1.100:5000 infra install \
   --charts_dir=/opt/openbkn/charts
 ```
 
-这一路径使用 kubeadm，要求提前安装主机依赖，不负责导入 RPM/DEB 或自动安装离线软件包。需要 kubeadm、kubelet、kubectl、containerd、runc、Helm 3、crictl、iptables、conntrack、Python 3/PyYAML、OpenSSL，以及 `/opt/cni/bin/loopback` 等 CNI 插件；主机还需具备现有安装脚本要求的 systemd、内核和基础系统工具。缺少可选工具 socat 时会提示，部分容器运行时的端口转发可能需要它。containerd 须已配置可访问内网仓库的协议、证书及认证。
+这一路径使用 kubeadm，要求提前安装主机依赖，不负责导入 RPM/DEB 或自动安装离线软件包。需要 kubeadm、kubelet、kubectl、containerd、runc、Helm 3、crictl、iptables、conntrack、Python 3、OpenSSL，以及 `/opt/cni/bin/loopback` 等 CNI 插件；主机还需具备现有安装脚本要求的 systemd、内核和基础系统工具。缺少可选工具 socat 时会提示，部分容器运行时的端口转发可能需要它。containerd 须已配置可访问内网仓库的协议、证书及认证。
 
 Chart 目录中须提供下面的完整归档（包括所需子 Chart），默认版本如下。若通过环境变量调整组件的 `*_CHART_VERSION`，归档文件名与内部 `Chart.yaml` 版本必须同步一致：
 
