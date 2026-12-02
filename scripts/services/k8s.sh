@@ -899,6 +899,22 @@ EOF
         log_info "✓ docker.io mirrors written to ${certs_dir}/hosts.toml"
     fi
 
+    if [[ "${OFFLINE_MODE}" == "true" ]]; then
+        local registry_scheme="${OFFLINE_REGISTRY_SCHEME:-http}" registry_hosts_dir
+        [[ "${registry_scheme}" == http || "${registry_scheme}" == https ]] || {
+            log_error 'OFFLINE_REGISTRY_SCHEME must be http or https'; return 1;
+        }
+        registry_hosts_dir="$(python3 "${SCRIPT_DIR}/scripts/lib/containerd_registry.py" /etc/containerd/config.toml)" || return 1
+        mkdir -p "${registry_hosts_dir}/${OFFLINE_REGISTRY}" || return 1
+        if [[ ! -f "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" ]]; then
+            cat > "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" <<EOF
+server = "${registry_scheme}://${OFFLINE_REGISTRY}"
+[host."${registry_scheme}://${OFFLINE_REGISTRY}"]
+  capabilities = ["pull", "resolve"]
+EOF
+        fi
+    fi
+
     # Restart containerd to apply configuration
     log_info "Restarting containerd to apply configuration..."
     systemctl daemon-reload

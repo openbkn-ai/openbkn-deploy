@@ -778,6 +778,9 @@ bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
 
 ### 基础设施离线安装
 
+离线模式会为 containerd 1.x/2.x 启用对应 CRI 插件的仓库 hosts 目录，保留已有 hosts.toml 和自定义目录。新建的仓库配置默认使用 HTTP；HTTPS 仓库可设置 `OFFLINE_REGISTRY_SCHEME=https`，证书及认证需提前准备。在线模式不应用这项离线仓库配置。
+
+
 在线安装仍使用 `bash deploy.sh infra install`。离线模式将全局 `--offline` 放在模块名前，默认使用仓库自带的 `charts/`；如需其他 Chart，可指定 `--charts_dir`：
 
 ```bash
