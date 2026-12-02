@@ -132,7 +132,7 @@ usage() {
     echo "  --config=<path>               Specify config.yaml path (values file for helm installs). May appear"
     echo "                                before <module> (global) or on the module command line (e.g. openbkn)."
     echo "                                Default: ~/.openbkn-ai/config.yaml or \$CONFIG_YAML_PATH env var"
-    echo "  --charts_dir=<path>           Module option: place after openbkn/openbkn-ee install; local Charts/cache"
+    echo "  --charts_dir=<path>           Module option: place after infra/openbkn/openbkn-ee install; local Charts/cache"
     echo "                                install only uses local charts when this option is explicitly set"
     echo "  --version_file=<path>         Use an aggregate release manifest to resolve exact chart versions"
     echo "                                (default auto path: deploy/release-manifests/<version>/<product>.yaml)"

@@ -17,8 +17,7 @@ prepare_infra_install() {
         esac
     done
     if [[ "${OFFLINE_MODE}" == true && -z "${charts_dir}" ]]; then
-        log_error 'Offline infra install requires --charts_dir=<local Chart directory>.'
-        return 1
+        charts_dir="${SCRIPT_DIR}/charts"
     fi
     if [[ -n "${charts_dir}" && ! -d "${charts_dir}" ]]; then
         log_error "Chart directory does not exist: ${charts_dir}"; return 1
@@ -27,11 +26,14 @@ prepare_infra_install() {
         [[ "${OFFLINE_REGISTRY}" =~ ^[a-zA-Z0-9][a-zA-Z0-9.:-]*$ ]] || {
             log_error 'Offline registry must be host[:port], without a scheme or namespace.'; return 1;
         }
-        for bin in kubeadm kubelet kubectl containerd runc helm crictl iptables socat conntrack python3 openssl; do
+        for bin in kubeadm kubelet kubectl containerd runc helm crictl iptables conntrack python3 openssl; do
             if ! command -v "${bin}" >/dev/null 2>&1; then
                 log_error "Offline prerequisite missing: ${bin}"; failed=true
             fi
         done
+        if ! command -v socat >/dev/null 2>&1; then
+            log_warn 'Optional host tool socat is missing; port forwarding may depend on it with some container runtimes.'
+        fi
         if ! _k8s_bootstrap_version >/dev/null; then
             log_error 'Offline prerequisite: kubeadm must report an exact vX.Y.Z version.'; failed=true
         fi
