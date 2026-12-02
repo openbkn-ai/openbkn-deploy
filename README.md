@@ -863,6 +863,9 @@ After community application installation, existing OSS provisioning creates/reus
 
 ### Offline infrastructure installation
 
+On existing online infrastructure, `--offline infra install` reconciles known infrastructure image prefixes after installation checks, retaining tags and Helm values. Target images are checked through CRI before migration; missing images stop migration. Original values, workloads and static Pod manifests are backed up under root-only `/var/tmp/offline-infra-*` directories. Data services and control-plane components restart sequentially. Static manifests are updated only on the executing host; repeat on each control-plane host. Custom public image mappings require operator preparation.
+
+
 Offline mode enables the registry hosts directory for the containerd 1.x/2.x CRI plugin, preserving existing hosts.toml files and custom directories. Newly created registry entries use HTTP by default; set `OFFLINE_REGISTRY_SCHEME=https` for HTTPS and prepare certificates and authentication beforehand. Online mode does not apply this offline registry configuration.
 
 
