@@ -76,20 +76,6 @@ def rewrite_image_values(value, registry, image_field=False):
     return rewrite(value, registry) if image_field else value
 
 
-def image_set_args(old, new, path=''):
-    result = []
-    if isinstance(old, dict):
-        for key in old:
-            escaped = re.sub(r'([\\.\[\],])', r'\\\1', key)
-            result.extend(image_set_args(old[key], new[key], path + ('.' if path else '') + escaped))
-    elif isinstance(old, list):
-        for index, value in enumerate(old):
-            result.extend(image_set_args(value, new[index], path + '[' + str(index) + ']'))
-    elif old != new:
-        result.extend(['--set-string', path + '=' + new.replace('\\', '\\\\').replace(',', '\\,')])
-    return result
-
-
 def main():
     registry = os.environ['OFFLINE_REGISTRY'].rstrip('/')
     charts = json.loads(os.environ['OFFLINE_INFRA_CHARTS'])
@@ -120,7 +106,9 @@ def main():
         old_path.write_text(json.dumps(old))
         new_path = backup / f'{ns}-{name}-offline.json'
         new_path.write_text(json.dumps(new))
-        image_args = image_set_args(old, new)
+        # Helm replaces lists when applying overrides. Supply the complete
+        # values so init containers keep their names, commands and mounts.
+        image_args = ['-f', str(new_path)]
         rendered_path = backup / f'{ns}-{name}-rendered.yaml'
         rendered_path.write_text(run('helm', 'template', name, chart, '-n', ns, '-f', str(old_path), *image_args))
         rendered = read_manifest(rendered_path)
