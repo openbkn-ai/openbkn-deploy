@@ -47,8 +47,22 @@ def images(obj):
 
 def read_manifest(path):
     # kubectl uses Kubernetes' YAML decoder. This creates no cluster resource.
-    return json.loads(run('kubectl', 'create', '--dry-run=client', '--validate=false',
-                          '-f', str(path), '-o', 'json'))
+    output = run('kubectl', 'create', '--dry-run=client', '--validate=false',
+                 '-f', str(path), '-o', 'json')
+    # Some kubectl versions print one JSON object per YAML document, rather
+    # than a single List. Decode each object without splitting on JSON lines.
+    decoder = json.JSONDecoder()
+    objects = []
+    offset = 0
+    while offset < len(output):
+        if output[offset].isspace():
+            offset += 1
+            continue
+        obj, offset = decoder.raw_decode(output, offset)
+        objects.append(obj)
+    if len(objects) == 1:
+        return objects[0]
+    return {'apiVersion': 'v1', 'kind': 'List', 'items': objects}
 
 
 def rewrite_image_values(value, registry, image_field=False):
