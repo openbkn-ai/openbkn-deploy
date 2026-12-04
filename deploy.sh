@@ -839,8 +839,7 @@ main() {
                 log_info "  Deploying Infrastructure (K8s + Data Services)"
                 log_info "=========================================="
                 main k8s install || return 1
-                main data-services install || return 1
-                reconcile_offline_infra_images || return 1
+                BKN_INFRA_RECONCILE_MARIADB_CHART=true main data-services install || return 1
                 show_status
                 log_info "Infrastructure deployment completed!"
                 ;;
