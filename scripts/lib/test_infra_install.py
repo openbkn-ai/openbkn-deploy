@@ -45,7 +45,6 @@ kubectl() { return 1; }
 curl() { echo UNEXPECTED_NETWORK; return 1; }
 wget() { echo UNEXPECTED_NETWORK; return 1; }
 show_status() { :; }
-reconcile_offline_infra_images() { :; }
 eval "$(declare -f main | sed '1s/main/real_main/')"
 main() {
     if [[ "$*" == 'k8s install' ]]; then
