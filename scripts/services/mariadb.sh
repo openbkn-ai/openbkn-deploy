@@ -100,6 +100,59 @@ _mariadb_config_secret() {
     printf '%s' "${value}"
 }
 
+# Test the current Secret against the running database before reusing it.
+# A previous Helm upgrade may have corrupted the Secret while leaving SQL accounts intact.
+_mariadb_load_verified_passwords() {
+    local ns="${MARIADB_NAMESPACE}" pod secret user
+    secret="$(kubectl -n "${ns}" get secret -l app.kubernetes.io/instance=mariadb,app=mariadb \
+        -o jsonpath='{.items[0].metadata.name}')" || return 1
+    pod="$(kubectl -n "${ns}" get pods -l app.kubernetes.io/instance=mariadb,app=mariadb \
+        --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}')" || return 1
+    if [[ -z "${secret}" || -z "${pod}" ]]; then
+        log_error "Cannot verify MariaDB credentials: its Secret or running Pod is missing."
+        return 1
+    fi
+    user="$(get_secret_b64_key "${ns}" "${secret}" mariadb-user)"
+    # The marker prevents command substitution from stripping password newlines.
+    MARIADB_ROOT_PASSWORD="$(get_secret_b64_key "${ns}" "${secret}" mariadb-root-password; printf '.')"
+    MARIADB_ROOT_PASSWORD="${MARIADB_ROOT_PASSWORD%.}"
+    MARIADB_PASSWORD="$(get_secret_b64_key "${ns}" "${secret}" mariadb-password; printf '.')"
+    MARIADB_PASSWORD="${MARIADB_PASSWORD%.}"
+    if [[ -z "${user}" || -z "${MARIADB_ROOT_PASSWORD}" || -z "${MARIADB_PASSWORD}" ]]; then
+        log_error "Cannot verify MariaDB credentials: its Secret is incomplete."
+        return 1
+    fi
+    if ! (
+        set -o pipefail
+        printf '%s\n%s\n' \
+            "$(printf '%s' "${MARIADB_ROOT_PASSWORD}" | base64 | tr -d '\n')" \
+            "$(printf '%s' "${MARIADB_PASSWORD}" | base64 | tr -d '\n')" |
+            kubectl -n "${ns}" exec -i "${pod}" -c mariadb -- sh -ec '
+                for account in root "$1"; do
+                    IFS= read -r encoded
+                    password=$(printf "%s" "$encoded" | base64 -d && printf ".")
+                    MYSQL_PWD="${password%.}" mariadb --protocol=TCP -h 127.0.0.1 \
+                        --user="$account" --connect-timeout=5 --execute="SELECT 1"
+                done
+            ' sh "${user}" >/dev/null 2>&1
+    ); then
+        log_error "MariaDB rejected a password in its Secret or is unreachable. Restore and verify the live credentials before running infra install."
+        return 1
+    fi
+}
+
+# --set-file preserves the password bytes as strings and passes only file paths to Helm.
+_mariadb_helm_with_passwords() (
+    local key="$1" password_dir
+    shift
+    umask 077
+    password_dir="$(mktemp -d)" || return 1
+    trap 'rm -f -- "${password_dir}/root" "${password_dir}/user"; rmdir -- "${password_dir}"' EXIT
+    printf '%s' "${MARIADB_ROOT_PASSWORD}" >"${password_dir}/root" || return 1
+    printf '%s' "${MARIADB_PASSWORD}" >"${password_dir}/user" || return 1
+    "$@" --set-file "${key}.rootPassword=${password_dir}/root" --set-file "${key}.password=${password_dir}/user"
+)
+
 # Grant permissions to MariaDB user (always run for internal MariaDB)
 grant_mariadb_user_permissions() {
     local ns="${MARIADB_NAMESPACE}"
@@ -216,6 +269,69 @@ install_mariadb_helm() {
     local fresh_install="true"
     local reuse_existing_values="false"
 
+    if [[ "${BKN_INFRA_RECONCILE_MARIADB_CHART:-false}" == true ]]; then
+        local release installed_chart release_status metadata existing_image image_tag offline_repo
+        local -a upgrade_image_args=()
+        if ! release="$(helm list -n "${ns}" --all --filter '^mariadb$' --no-headers)"; then
+            log_error "Cannot check the installed MariaDB Chart in ${ns}."
+            return 1
+        fi
+        if [[ -n "${release}" ]]; then
+            # Helm's table places status and chart after the timestamp, which contains spaces.
+            if ! read -r release_status installed_chart < <(awk -F '\t' '$1 ~ /^mariadb[[:space:]]*$/ {print $5, $6}' <<<"${release}") ||
+                [[ "${release_status}" != deployed || -z "${installed_chart}" ]]; then
+                log_error "MariaDB in ${ns} must be in deployed state before infra install can continue."
+                return 1
+            fi
+            if [[ "${installed_chart}" == "mariadb-${MARIADB_CHART_VERSION}" ]]; then
+                _mariadb_load_verified_passwords || return 1
+                log_info "MariaDB already uses ${installed_chart}. Skipping Chart upgrade."
+                return 0
+            fi
+            if [[ "${installed_chart}" != mariadb-1.0.0 || "${MARIADB_CHART_VERSION}" != 1.0.1 ]]; then
+                log_error "Unsupported MariaDB Chart transition: ${installed_chart} to mariadb-${MARIADB_CHART_VERSION}."
+                return 1
+            fi
+            if [[ ! -f "${MARIADB_CHART_TGZ}" ]] ||
+                ! metadata="$(helm show chart "${MARIADB_CHART_TGZ}")" ||
+                ! awk '$1 == "name:" && $2 == "mariadb" {name=1}
+                       $1 == "version:" && $2 == "1.0.1" {version=1}
+                       END {exit !(name && version)}' <<<"${metadata}"; then
+                log_error "A local mariadb-1.0.1 Chart is required: ${MARIADB_CHART_TGZ}"
+                return 1
+            fi
+            if [[ "${OFFLINE_MODE}" == true ]]; then
+                offline_repo="${OFFLINE_REGISTRY}/openbkn-ai/mariadb"
+                existing_image="$(kubectl get statefulset -n "${ns}" \
+                    -l app.kubernetes.io/instance=mariadb \
+                    -o 'jsonpath={range .items[*]}{.spec.template.spec.containers[?(@.name=="mariadb")].image}{"\n"}{end}')" || return 1
+                image_tag="${existing_image##*:}"
+                case "${existing_image%:*}" in
+                    "${offline_repo}"|swr.cn-east-3.myhuaweicloud.com/openbkn-ai/mariadb|ghcr.io/openbkn-ai/mariadb) ;;
+                    *)
+                        log_error "Cannot map the existing MariaDB image to the offline registry; MariaDB was not upgraded."
+                        return 1 ;;
+                esac
+                if [[ ! "${image_tag}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+                    log_error "Expected one tagged MariaDB image; MariaDB was not upgraded."
+                    return 1
+                fi
+                if ! crictl pull "${offline_repo}:${image_tag}" >/dev/null; then
+                    log_error "Cannot pull ${offline_repo}:${image_tag}; MariaDB was not upgraded."
+                    return 1
+                fi
+                upgrade_image_args=(--set-string "image.repository=${offline_repo}" --set-string "image.tag=${image_tag}")
+            fi
+            _mariadb_load_verified_passwords || return 1
+            log_info "Upgrading MariaDB Chart from 1.0.0 to 1.0.1; the MariaDB Pod will restart."
+            _mariadb_helm_with_passwords mariadb.auth helm upgrade mariadb "${MARIADB_CHART_TGZ}" -n "${ns}" --reuse-values \
+                --set-string "mariadb.config.maxAllowedPacket=${MARIADB_MAX_ALLOWED_PACKET}" \
+                "${upgrade_image_args[@]}" \
+                --atomic --wait --timeout=600s
+            return $?
+        fi
+    fi
+
     # Check if MariaDB is already installed
     if helm status mariadb -n "${ns}" >/dev/null 2>&1; then
         local limit_status
@@ -234,29 +350,19 @@ install_mariadb_helm() {
         reuse_existing_values="true"
     fi
 
-    # MariaDB password handling
-    local existing_pass=$(_mariadb_config_secret password)
-    if [[ -n "${existing_pass}" ]]; then
-        MARIADB_PASSWORD="${existing_pass}"
-        log_info "Using existing MariaDB password from config.yaml"
-    elif [[ "${reuse_existing_values}" == "true" ]]; then
-        log_error "MariaDB password is missing from config.yaml; refusing to upgrade an existing release."
-        return 1
+    if [[ "${reuse_existing_values}" == "true" ]]; then
+        _mariadb_load_verified_passwords || return 1
     else
-        MARIADB_PASSWORD=$(generate_random_password 10)
-        log_info "Generated random 10-character MariaDB password"
-    fi
-
-    local existing_root_pass=$(_mariadb_config_secret root_password)
-    if [[ -n "${existing_root_pass}" ]]; then
-        MARIADB_ROOT_PASSWORD="${existing_root_pass}"
-        log_info "Using existing MariaDB root password from config.yaml"
-    elif [[ "${reuse_existing_values}" == "true" ]]; then
-        log_error "MariaDB root password is missing from config.yaml; refusing to upgrade an existing release."
-        return 1
-    else
-        MARIADB_ROOT_PASSWORD=$(generate_random_password 10)
-        log_info "Generated random 10-character MariaDB root password"
+        MARIADB_PASSWORD="$(_mariadb_config_secret password)"
+        if [[ -z "${MARIADB_PASSWORD}" ]]; then
+            MARIADB_PASSWORD="$(generate_random_password 10)"
+            log_info "Generated random 10-character MariaDB password"
+        fi
+        MARIADB_ROOT_PASSWORD="$(_mariadb_config_secret root_password)"
+        if [[ -z "${MARIADB_ROOT_PASSWORD}" ]]; then
+            MARIADB_ROOT_PASSWORD="$(generate_random_password 10)"
+            log_info "Generated random 10-character MariaDB root password"
+        fi
     fi
 
     if [[ "${reuse_existing_values}" == "true" ]]; then
@@ -303,10 +409,8 @@ install_mariadb_helm() {
         --namespace "${ns}"
         --set image.repository="${image_without_tag}"
         --set image.tag="${image_tag}"
-        --set mariadb.auth.rootPassword="${MARIADB_ROOT_PASSWORD}"
         --set mariadb.auth.database="${MARIADB_DATABASE}"
         --set mariadb.auth.username="${MARIADB_USER}"
-        --set mariadb.auth.password="${MARIADB_PASSWORD}"
         --set mariadb.config.maxConnections="${MARIADB_MAX_CONNECTIONS}"
         --set mariadb.config.maxAllowedPacket="${MARIADB_MAX_ALLOWED_PACKET}"
         --set mariadb.persistence.enabled="${persistence_enabled}"
@@ -341,9 +445,9 @@ install_mariadb_helm() {
     log_info "  Storage: ${persistence_enabled}"
 
     if [[ "${reuse_existing_values}" == "true" ]]; then
-        bkn_helm_upgrade_without_resource_limits mariadb "${ns}" "${helm_args[@]}" || return 1
+        _mariadb_helm_with_passwords mariadb.auth bkn_helm_upgrade_without_resource_limits mariadb "${ns}" "${helm_args[@]}" || return 1
     else
-        helm "${helm_args[@]}" || return 1
+        _mariadb_helm_with_passwords mariadb.auth helm "${helm_args[@]}" || return 1
     fi
 
     # Wait for MariaDB Pod to be ready
