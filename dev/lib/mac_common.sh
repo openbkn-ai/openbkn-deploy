@@ -45,7 +45,7 @@ mac_common_init() {
     # allocatable memory; explicit operator settings still take precedence.
     # bkn-foundry app services (chart defaults: limits=4-8Gi, mostly request=0).
     # Tiny request keeps QoS=Burstable (not BestEffort) without hogging scheduling budget;
-    # generous 2Gi limit so heavier services (agent-retrieval, ontology-query) don't OOM
+    # generous 2Gi limit so heavier services (agent-retrieval, bkn-backend) don't OOM
     # during normal dev exercises.
     export OPENBKN_CORE_REQ_CPU="${OPENBKN_CORE_REQ_CPU:-50m}"
     export OPENBKN_CORE_REQ_MEM="${OPENBKN_CORE_REQ_MEM:-64Mi}"

@@ -1470,7 +1470,7 @@ bkn_apply_k3s_lightweight_defaults() {
     : "${REDIS_CPU_REQUEST:=50m}"
     # OpenSearch chooses a memory profile from node allocatable memory on new installs.
     # bkn-foundry app services (chart defaults: limits=4-8Gi, mostly request=0)
-    # Loose ceiling so heavier services (agent-retrieval, ontology-query) still have headroom.
+    # Loose ceiling so heavier services (agent-retrieval, bkn-backend) still have headroom.
     : "${OPENBKN_CORE_REQ_CPU:=100m}"
     : "${OPENBKN_CORE_REQ_MEM:=128Mi}"
     : "${OPENBKN_CORE_LIM_CPU:=2}"

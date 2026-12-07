@@ -294,28 +294,24 @@ def _rollout_restart(namespace: str, name: str) -> None:
 
 
 def patch_bkn_cms_and_rollout(namespace: str, dname: str) -> int:
-    """Set server.defaultSmallModel* in *-config.yaml in bkn-backend-cm and ontology-query-cm.
+    """Set server.defaultSmallModel* in bkn-backend-config.yaml of bkn-backend-cm.
 
-    Skips the patch + rollout if both ConfigMaps already declare the same
+    Skips the patch + rollout if the ConfigMap already declares
     defaultSmallModelName == dname and defaultSmallModelEnabled=True.
     """
-    cur_a = _read_default_small_model_name(namespace, "bkn-backend-cm")
-    cur_b = _read_default_small_model_name(namespace, "ontology-query-cm")
-    if cur_a and cur_b and cur_a == dname and cur_b == dname:
+    if _read_default_small_model_name(namespace, "bkn-backend-cm") == dname:
         print(
-            f"[onboard] BKN ConfigMaps already patched in ns/{namespace} "
+            f"[onboard] BKN ConfigMap already patched in ns/{namespace} "
             f"(defaultSmallModelEnabled=true, defaultSmallModelName={dname}). "
-            "Skipping patch and bkn-backend / ontology-query restart."
+            "Skipping patch and bkn-backend restart."
         )
         REPORT["bkn_cm"] = f"unchanged — already patched (defaultSmallModelName={dname})"
         return 0
-    for cm in ("bkn-backend-cm", "ontology-query-cm"):
-        r = _patch_one_cm(namespace, cm, dname)
-        if r != 0:
-            return r
-    for dep in ("bkn-backend", "ontology-query"):
-        _rollout_restart(namespace, dep)
-    REPORT["bkn_cm"] = f"patched (defaultSmallModelName={dname}); bkn-backend & ontology-query restarted"
+    r = _patch_one_cm(namespace, "bkn-backend-cm", dname)
+    if r != 0:
+        return r
+    _rollout_restart(namespace, "bkn-backend")
+    REPORT["bkn_cm"] = f"patched (defaultSmallModelName={dname}); bkn-backend restarted"
     return 0
 
 

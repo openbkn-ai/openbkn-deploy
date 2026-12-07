@@ -10,7 +10,7 @@ should_skip_upgrade_same_chart_version() { return 0; }
 helm() { printf '%s' "${INSTALLED_VALUES}"; }
 CORE_SET_VALUES=()
 INSTALLED_VALUES='{}'
-for release in bkn-backend ontology-query agent-retrieval agent-operator-integration bkn-agent otelcol-contrib; do
+for release in bkn-backend agent-retrieval agent-operator-integration bkn-agent otelcol-contrib; do
     CORE_RELEASE_EXTRA_SETS=()
     CORE_RELEASE_EXTRA_SET_STRINGS=()
     _openbkn_release_extra_sets "${release}" openbkn
@@ -38,4 +38,4 @@ helm() { return 1; }
 _openbkn_should_skip_upgrade bkn-backend openbkn bkn-backend 0.1.5 || exit 1
 helm() { printf '%s' '{not-json}'; }
 _openbkn_should_skip_upgrade bkn-backend openbkn bkn-backend 0.1.5 || exit 1
-echo 'openbkn_trace_control_test: PASS (six profiles, same-version reconciliation, explicit overrides, failed reads)'
+echo 'openbkn_trace_control_test: PASS (five profiles, same-version reconciliation, explicit overrides, failed reads)'
