@@ -11,7 +11,7 @@ into the live bkn-backend-cm / ontology-query-cm. Those keys are Chart values
 Reads the live ConfigMap JSON on stdin and prints Helm values restoring the
 choice, or `{}` when none was made; with --name, only the model name (or
 nothing). The installer passes the choice as --set ahead of every other --set:
-it wins over values files (config.yaml and the commercial runtime values, which
+it wins over values files (config.yaml and the provider runtime values, which
 carry the value of the previous release), and an operator's --set still wins.
 
 Standard library only: the install host need not have PyYAML.

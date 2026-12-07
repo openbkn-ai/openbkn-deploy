@@ -86,8 +86,10 @@ class RenderTests(unittest.TestCase):
             self.assertFalse((target / "templates" / "openbkn-audit-values-probe.yaml").exists())
 
     @unittest.skipUnless(shutil.which("helm"), "real Helm is required")
-    def test_values_probe_with_commercial_post_renderer(self):
-        renderer = Path(__file__).with_name('commercial_post_render.py')
+    def test_values_probe_with_post_renderer(self):
+        renderer = self.directory / 'post-renderer.sh'
+        renderer.write_text('#!/bin/sh\ncat\n')
+        renderer.chmod(0o700)
         args = ["upgrade", "--install", "agent-observability", str(FIXTURE),
                 "--post-renderer", str(renderer), "--set-string", "image.tag=test"]
         with contextlib.redirect_stdout(io.StringIO()) as output:

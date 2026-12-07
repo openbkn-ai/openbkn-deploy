@@ -95,6 +95,24 @@ class RuntimeProfileTest(unittest.TestCase):
         runtime.prepare(self.args)
         return runtime.read(self.root / "provider.values.json")
 
+    def test_retired_commercial_profiles_are_rejected_without_writes(self):
+        retired = profile()
+        retired['commercialDelivery'] = True
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.cluster.calls.clear()
+                if saved:
+                    self.cluster.objects[("secret", runtime.STATE_NAME)] = {
+                        "data": {"profile.json": base64.b64encode(json.dumps(retired).encode()).decode()}}
+                    self.args.profile = ""
+                else:
+                    runtime.write(self.input, retired)
+                with self.assertRaisesRegex(ValueError, 'openbkn-ee/deploy'):
+                    runtime.prepare(self.args)
+                self.assertFalse((self.root / 'profile.json').exists())
+                self.assertFalse(any(args[0] == 'helm' or args[1] in ('create', 'replace', 'patch')
+                                     for args, _ in self.cluster.calls))
+
     def test_managed_addon_reuses_pull_secret_or_creates_it_from_registry_auth(self):
         name = "pull-secret"
         registry = "registry.example"
@@ -117,7 +135,7 @@ class RuntimeProfileTest(unittest.TestCase):
     def test_explicit_image_tag_requires_runtime_profile(self):
         self.args.profile = ""
         self.args.image_tag = "0.2.2-main.20261117120000.sha2222222"
-        with self.assertRaisesRegex(ValueError, "requires an enterprise runtime profile"):
+        with self.assertRaisesRegex(ValueError, "requires a runtime profile"):
             runtime.prepare(self.args)
 
     def test_new_install_stages_keys_without_cluster_writes_then_persists_profile(self):

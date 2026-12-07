@@ -12,99 +12,41 @@ MariaDB 与 OpenSearch 的单文件备份、跨环境恢复及首次快照目录
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE.txt)
 
-## 商业版安装
+## 仓库职责与部署边界
 
-社区版继续使用 `openbkn install`，原有流程不变；商业版使用 `openbkn-ee install`。专业版和企业版安装相同的商业服务，功能由运行时 License 控制。旧的 `openbkn install --commercial-manifest=...` 保留兼容，但同样遵守下面的商业安装规则。新入口不接管旧 `openbkn-ee.sh` 安装环境。
+本仓库负责 Kubernetes、公共数据服务（MariaDB、Redis、Kafka、OpenSearch、MinIO）、入口与存储，以及社区应用的部署；维护社区版本清单、安装配置、检查和备份恢复工具。
 
-不带 `--latest` 时为离线安装，必须通过 `--charts_dir=<目录>` 指定完整的本地 Chart 包；不会查询最新版本或下载缺少的 Chart。Chart 包的版本及内容必须与社区清单和商业清单匹配。镜像仓库可用模块参数 `--registry=<host[:port]>` 指定，也兼容放在模块名前的 `--offline=<host[:port]>`；省略时沿用社区离线仓库配置 `OFFLINE_REGISTRY`，默认 `registry.openbkn.ai:5000`。必须提前将全部镜像同步到该仓库。商业部署清单位于本仓库 `commercial/0.2.2/commercial-manifest.json`，锁定商业镜像和 Chart 版本，并引用同目录的 `values/` 和 `runtime-profile.json`；请保留目录结构。商业部署数据、生成、打包和安装脚本均由 `openbkn-deploy` 维护，不依赖旧 EE 部署目录。默认根据 `--version` 或最新内置平台清单选择同版本商业清单，并使用商业清单 `platformVersion` 对应的内置社区清单；也可用 `--commercial-manifest` 和 `--version_file` 显式指定，两份清单的平台版本须一致。交付包中的清单路径与仓库不同，请按下方打包说明显式指定。安装主机需要 Python 3 和 PyYAML。
-
-使用内置清单和默认离线镜像仓库时，最简命令是：
+商业应用安装、社区版升级到商业版，以及知识库安装，统一由私有仓库 `openbkn-ee/deploy` 维护。先在本仓库准备基础环境，再执行匹配版本的商业安装器。本仓库不再维护商业清单、EE 镜像坐标、商业专属 values 和商业打包脚本。离线资源准备和镜像导入由 `openbkn-offline-package` 负责。
 
 ```bash
-sudo bash ./deploy.sh openbkn-ee install --charts_dir=/opt/openbkn/charts
+# 在线准备基础环境
+bash deploy.sh infra install
+# 离线准备基础环境，镜像须提前导入
+bash deploy.sh --offline infra install
+# 安装社区应用
+bash deploy.sh openbkn install
 ```
 
-指定交付清单和镜像仓库：
+旧 `openbkn-ee` 模块和 `--commercial-manifest`、`--commercial-values` 参数会在配置交互和安装前提示改用商业安装器。清理代码不会卸载现有 release，也不会删除凭据、存储桶或持久卷。已有商业应用通过商业安装器维护，公共基础环境仍可在本仓库维护。
 
-```bash
-sudo bash ./deploy.sh openbkn-ee install \
-  --registry=registry.example:5000 \
-  --version_file=/opt/openbkn/community/openbkn.yaml \
-  --charts_dir=/opt/openbkn/charts \
-  --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
-```
+## 外部提供方运行配置
 
-开发测试使用 `--latest`，根据当前检出的 `main` 或 `release/X.Y.Z` 分支查询社区及商业 Chart、商业镜像，并在安装前锁定和打印本次选择的版本。镜像仓库默认 SWR，也可通过 `--registry` 指定。此时 `--charts_dir` 可选，用作缓存：只复用与解析结果匹配的包，缺少时从清单配置的 Chart 仓库下载。镜像仓库参数不改变 Chart 仓库：
-
-```bash
-sudo bash ./deploy.sh openbkn-ee install --latest \
-  --registry=swr.cn-east-3.myhuaweicloud.com \
-  --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
-```
-
-也可以在执行安装的用户环境中同时设置 `SWR_USER` 和 `SWR_PASSWORD`。安装器用临时认证文件查询镜像，并在目标命名空间创建 `openbkn-commercial-pull` Secret，为商业工作负载注入引用；Helm Hook 使用的默认 ServiceAccount 会追加该 Secret，保留已有引用。已有同名 Secret 内容不一致时停止，不会自动覆盖。凭据文件仅保存在安装临时目录，退出后清理。省略这两个变量时，继续使用已有 `skopeo login` 和用户自行配置的拉取凭据。使用 `sudo` 时需确保变量传入 root 环境。
-
-```bash
-export SWR_USER='仓库用户名'
-read -rsp '仓库登录密钥: ' SWR_PASSWORD; echo
-export SWR_PASSWORD
-sudo --preserve-env=SWR_USER,SWR_PASSWORD bash ./deploy.sh \
-  openbkn-ee install --latest --registry=swr.cn-east-3.myhuaweicloud.com \
-  --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
-unset SWR_PASSWORD
-```
-
-需要 Git 检出、`skopeo`、可访问清单对应的 GHCR Chart 仓库和选定的镜像仓库。未提供环境变量时，私有仓库需先为**运行安装命令的用户**配置 `skopeo login` 凭据。商业 Chart 的版本线必须与商业清单的 platformVersion 一致，release 分支还须与该版本一致；镜像必须有匹配分支和 Chart 版本线的时间戳标签；缺失或无权查询时安装会停止。可选的 `--version_file` 用作组件组成模板，其版本由 `--latest` 重新解析。该模式用于开发测试，版本按组件分别选择，不能证明跨组件兼容性；完全离线交付使用固定清单。
-
-当前商业清单暂不安装或升级 `kb-api`，也不需要为它提供对象存储配置；集群中已有的知识库不会被卸载。`--commercial-values` 仍可按 release 名称提供其他商业组件的环境配置。
-
-商业清单是商业组件的版本来源，直接维护其 Chart 版本、镜像 tag、values 和消费者关系。需要制作 RC 或预览清单时，使用本仓库脚本生成独立交付目录（不读取旧 EE 清单或 Chart lock）：
-
-```bash
-python3 scripts/gen-commercial-manifest.py \
-  --manifest=commercial/0.2.2/commercial-manifest.json \
-  --out=/tmp/openbkn-commercial-preview \
-  --image-tag=bkn-backend=0.2.2-main.example
-```
-
-准备好全部本地 Chart 后，可打包安装器、商业清单及配置、配套社区清单和 Chart：
-
-```bash
-python3 scripts/pack-commercial.py \
-  --manifest=commercial/0.2.2/commercial-manifest.json \
-  --community=release-manifests/0.2.2/openbkn.yaml \
-  --charts-dir=/opt/openbkn/charts \
-  --out=/tmp/openbkn-commercial-0.2.2.tar.gz
-```
-
-打包只读取本地文件，不下载 Chart、不访问或同步镜像仓库；镜像应提前同步到内网仓库。将数据服务 Chart 一并放入 `--charts-dir`。压缩包根目录为 `openbkn-commercial/`，解压后安装参数使用 `--version_file=./community.yaml --charts_dir=./charts --commercial-manifest=./commercial/commercial-manifest.json`，并指定实际离线仓库和环境配置。
-
-知识库相关配置示例暂时保留在 `commercial/0.2.2/values/`，当前清单不会使用它们。不要把镜像坐标放入环境配置；版本以交付清单为准。
-
-镜像路径约定为 `<registry>/openbkn-ai/...`（社区）和 `<registry>/openbkn-ai-ee/...`（商业）。Chart 中跟随主镜像 registry 的第三方镜像也须同步至最终渲染的路径，例如 bkn-safe 的 postgres、Hydra 依赖可能位于商业命名空间。私有仓库使用事先准备的拉取凭据，可通过每个 release 的 `imagePullSecrets` 配置。独立指定镜像的子容器、hook 或可选解析服务也必须配置为内网地址。
-
-新入口在基础设施引导前检查全部应用 Chart 的文件及内部版本；应用 Helm 更新前渲染所有计划内 release，拒绝容器镜像指向内网仓库以外的地址。此检查不证明仓库中存在镜像、架构正确或凭据可用，仍须事先完成镜像同步和节点拉取验证。缺资源或配置时不会回退到公网；支持开发测试用 `--latest`；不能与 `--image-tag` 或 `--runtime-profile` 同时使用。
-
-后续重装或升级须再次提供对应版本的两份清单、Chart 和商业参数；安装器保留 Helm 用户配置、环境变量及持久密钥。商业配置默认值随交付更新，自定义值优先保留；本次显式提供的 `--commercial-values` 可更新已有自定义值。使用过的 Eval 密钥缺失或损坏时停止并要求恢复。安装部分失败可修复后重跑；不提供自动降级或数据库回滚。新入口只用于 `install`，不会扩展现有卸载命令。
-
-## 企业能力的部署描述
-
-企业包通过 `--runtime-profile=<JSON>` 为社区安装器提供每个服务的配置、镜像坐标和持久密钥要求。安装器不内置企业工具定义，也不执行部署描述中的脚本。
+外部提供方通过 `--runtime-profile=<JSON>` 为社区安装器提供每个服务的配置、镜像坐标和持久密钥要求。安装器不内置提供方专属工具定义，也不执行部署描述中的脚本。
 
 ```bash
 bash ./deploy.sh -y openbkn install --version=0.2.2 \
-  --runtime-profile=/path/to/enterprise-bundle/eval-runtime-profile.json
+  --runtime-profile=/path/to/provider-bundle/runtime-profile.json
 ```
 
 安装前先使用当前 Chart 渲染并核对配置支持。首次创建持久密钥；升级、重装复用已有密钥。已在使用的密钥缺失、损坏或与运行配置冲突时，安装停止并要求恢复，不生成替代密钥。运行中的手工配置补丁会合入 Helm 值；密钥统一转为 Secret 引用，服务地址和显式关闭状态保留。
 
-选中的部署描述保存在目标命名空间的 `openbkn-runtime-profile` Secret。后续同版本的普通 `openbkn install` 自动沿用；跨平台版本升级需要对应的新部署描述，防止覆盖成社区镜像。已有其他扩展提供者时拒绝覆盖。企业镜像的拉取凭据沿用集群既有配置；数据库仍由平台迁移器管理。
+选中的部署描述保存在目标命名空间的 `openbkn-runtime-profile` Secret。后续同版本的普通 `openbkn install` 自动沿用；跨平台版本升级需要对应的新部署描述，防止覆盖成社区镜像。已有其他扩展提供者时拒绝覆盖。提供方镜像的拉取凭据沿用集群既有配置；数据库仍由平台迁移器管理。
 
-部署描述只指定企业镜像仓库，不长期固定 tag。发布版安装采用各 Chart 默认的镜像 tag；`--latest` 在本次安装中为企业镜像选择当前分支最新的带时间戳构建（有企业镜像时需安装 `skopeo`）；`--image-tag=TAG` 只指定本次安装中描述管理的企业镜像，社区镜像继续使用所选 Chart。复用旧描述时会去掉旧的固定 tag。`main` 的兼容性依据本次选出的企业镜像所对应 Chart 的发布版本判断；跨发布版本仍需匹配的新描述。
+部署描述只指定提供方镜像仓库，不长期固定 tag。发布版安装采用各 Chart 默认的镜像 tag；`--latest` 在本次安装中为提供方镜像选择当前分支最新的带时间戳构建（有提供方镜像时需安装 `skopeo`）；`--image-tag=TAG` 只指定本次安装中描述管理的提供方镜像，社区镜像继续使用所选 Chart。复用旧描述时会去掉旧的固定 tag。`main` 的兼容性依据本次选出的提供方镜像所对应 Chart 的发布版本判断；跨发布版本仍需匹配的新描述。
 
 部署描述的 `valueEnv` 将 Helm 值路径（支持 `licenseHub.url` 这样的嵌套路径）映射到容器环境变量。非独占映射保留 Helm 值和运行中环境变量中的自定义字面值；仍由部署描述管理的默认值随新版描述更新。扩展提供者的独占保护继续由 `exclusiveValues` 控制。
 非独占映射为空字符串或 null 时使用部署描述的默认值；空的运行环境变量不会清空已有非空 Helm 自定义值。安装器读取不带 `--all` 的用户 Helm 值，不会把 Chart 默认值当成用户覆盖项。
-切换到新企业包时，即使平台版本相同，也应通过 `--runtime-profile` 传入新包的部署描述。不传入时仅复用已保存的描述，不会获取新版企业配置。
+切换到新的提供方配置包时，即使平台版本相同，也应通过 `--runtime-profile` 传入新包的部署描述。不传入时仅复用已保存的描述，不会获取新版提供方配置。
 
 
 ## Linux：默认 `k8s`（kubeadm）与可选 k3s

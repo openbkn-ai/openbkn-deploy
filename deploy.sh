@@ -71,17 +71,12 @@ usage() {
     echo "  opensearch uninstall          Uninstall OpenSearch (optionally purge PVC)"
     echo "  ingress-nginx install         Install ingress-nginx-controller"
     echo "  ingress-nginx uninstall       Uninstall ingress-nginx-controller"
-    echo "  openbkn-ee install           Install commercial OpenBKN; --latest for development/testing"
-    echo "                                Without --latest: requires --charts_dir; no remote Chart downloads"
-    echo "                                Offline image registry defaults to the community offline registry (registry.openbkn.ai:5000)."
     echo "  openbkn install              Install OpenBKN services; auto-installs K8s/data services if missing"
     echo "  openbkn download             Download/update OpenBKN charts into .tmp/charts"
     echo "  openbkn uninstall            Uninstall OpenBKN services"
     echo "  openbkn status               Show OpenBKN services status"
     echo "  openbkn stop|start           Stop/restore business Deployments (keep data services running)"
     echo "                                Use --set to pass custom values to all charts"
-    echo "                                --commercial-values=<YAML> supplies per-release commercial environment values"
-    echo "                                --commercial-manifest=<JSON> overrides the bundled commercial delivery manifest"
     echo "                                --runtime-profile=<JSON> installs a provider delivery profile; later upgrades reuse it"
     echo "  infra install [--charts_dir=DIR]  Install Kubernetes and platform data services"
     echo "                                --offline requires local Charts and pre-installed host tools."
@@ -132,7 +127,7 @@ usage() {
     echo "  --config=<path>               Specify config.yaml path (values file for helm installs). May appear"
     echo "                                before <module> (global) or on the module command line (e.g. openbkn)."
     echo "                                Default: ~/.openbkn-ai/config.yaml or \$CONFIG_YAML_PATH env var"
-    echo "  --charts_dir=<path>           Module option: place after infra/openbkn/openbkn-ee install; local Charts/cache"
+    echo "  --charts_dir=<path>           Module option: place after infra/openbkn install; local Charts/cache"
     echo "                                install only uses local charts when this option is explicitly set"
     echo "  --version_file=<path>         Use an aggregate release manifest to resolve exact chart versions"
     echo "                                (default auto path: deploy/release-manifests/<version>/<product>.yaml)"
@@ -140,13 +135,12 @@ usage() {
     echo "                                openbkn-ai registries; anything else is used verbatim. This registry is"
     echo "                                also reused by bundled data services and ingress. Default: swr"
     echo "                                (an explicit --set image.registry=... always wins)."
-    echo "                                For openbkn-ee: use a registry host[:port] (or swr/ghcr), without a namespace; latest defaults to swr."
     echo "  --dockerhub-mirror=<auto|host|off> Containerd docker.io mirror for third-party images (otel/hydra/postgres)"
     echo "                                on CN/restricted nets. Default 'auto' probes candidates and picks a working one;"
     echo "                                pass a host to pin, 'off' to disable. Requires root + containerd certs.d config_path."
     echo "  --version=dev | --latest      Follow newest builds for the checked-out main or release/X.Y.Z branch"
     echo "                                (default falls back to this only when no release manifest exists)."
-    echo "  --image-tag=TAG              Pin runtime-profile enterprise images for this install"
+    echo "  --image-tag=TAG              Pin runtime-profile provider images for this install"
     echo "  --access_address=<addr>       OpenBKN access address: host, host:port, or scheme://host:port/path"
     echo "                                Example: --access_address=10.0.0.5 or --access_address=https://openbkn.example.com:443"
     echo "  --api_server_address=<ip>     Kubernetes API server advertise address (must be a local interface IP)"
@@ -521,6 +515,11 @@ main() {
         exit 0
     fi
 
+    if [[ "${module}" == "openbkn-ee" ]]; then
+        log_error 'Commercial deployment has moved to openbkn-ee/deploy; use openbkn-ee.sh there.'
+        return 1
+    fi
+
     if [[ "${module}" == "backup" || "${module}" == "restore" ]]; then
         python3 "${SCRIPT_DIR}/scripts/backup.py" "${module}" "${action}" "$@"
         return $?
@@ -862,21 +861,18 @@ main() {
     
     # Handle OpenBKN application module. bkn-foundry/foundry/bkn remain compatibility aliases.
     if [[ "${module}" == "openbkn" ]] \
-        || [[ "${module}" == "openbkn-ee" ]] \
         || [[ "${module}" == "bkn-foundry" ]] \
         || [[ "${module}" == "foundry" ]] \
         || [[ "${module}" == "bkn" ]]; then
         case "${action}" in
             install|init)
                 parse_openbkn_args "install" "$@" || return 1
-                _openbkn_prepare_edition "${module}" || return 1
                 confirm_access_address_before_install || return 1
                 _openbkn_configure_initial_password_before_install || return 1
                 install_openbkn
                 return $?
                 ;;
             download)
-                [[ "${module}" != openbkn-ee ]] || { log_error 'Use openbkn-ee install --latest for test builds, or prepare an offline delivery bundle.'; return 1; }
                 parse_openbkn_args "download" "$@"
                 download_openbkn
                 ;;
