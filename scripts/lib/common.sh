@@ -204,7 +204,7 @@ bkn_helm_uninstall_if_not_deployed() {
 OPENBKN_HELM_MIN_SEMVER="${OPENBKN_HELM_MIN_SEMVER:-3.10.0}"
 
 # The installer is written against Helm 3. Helm 4 removed `helm list --all`,
-# accepts only plugins as post-renderers (the commercial path passes a script)
+# accepts only plugins as post-renderers (callers may pass a script)
 # and applies new releases server-side, which conflicts with the installer's
 # kubectl patches. Stop before anything is installed instead of failing midway.
 bkn_helm_unsupported_message() {

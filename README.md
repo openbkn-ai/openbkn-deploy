@@ -12,75 +12,37 @@ For portable MariaDB and OpenSearch backups, restore commands, and initial snaps
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE.txt)
 
-## Commercial installation
+## Repository scope
 
-Use `openbkn install` for the existing community flow and `openbkn-ee install` for commercial delivery. Professional and Enterprise install the same commercial services; licenses control features at runtime. The legacy `openbkn install --commercial-manifest=...` spelling remains compatible and follows the same commercial rules. This entry does not adopt legacy `openbkn-ee.sh` installations.
+This repository prepares Kubernetes, shared data services (MariaDB, Redis, Kafka, OpenSearch and MinIO), ingress/storage, and the OpenBKN community applications. It also maintains community version manifests, configuration, installation checks and backup/restore tools.
 
-Without `--latest`, commercial installation is offline and requires `--charts_dir=<directory>` containing all locked community and commercial Chart archives. Missing or mismatched packages fail before the access-address prompt; Charts are never downloaded in this mode. Use module option `--registry=<host[:port]>` or global `--offline=<host[:port]>` to select the image registry. When omitted, use the community offline setting `OFFLINE_REGISTRY`, defaulting to `registry.openbkn.ai:5000`. Synchronize all required images there in advance. The canonical commercial manifest is `commercial/0.2.2/commercial-manifest.json` in this repository. Keep its adjacent `values/` and `runtime-profile.json` intact. Deployment data, generation, packaging and installation are owned by openbkn-deploy and do not read the retired EE deployment directory. By default, select the commercial manifest matching `--version` or the newest embedded platform manifest, and use the embedded community manifest matching its `platformVersion`. Override these with `--commercial-manifest` and `--version_file` for delivery bundles or other locked inputs. Both platform versions must match. Python 3 and PyYAML are required.
-
-Use the bundled manifests and community offline registry default:
+Commercial application installation, community-to-commercial upgrades, and knowledge-base installation are maintained in the private `openbkn-ee/deploy` directory. Prepare infrastructure here first, then run the matching commercial installer. Commercial manifests, EE image coordinates, dedicated values and packaging scripts are not maintained in this repository. Offline resource preparation and image import belong to `openbkn-offline-package`.
 
 ```bash
-sudo bash ./deploy.sh openbkn-ee install --charts_dir=/opt/openbkn/charts
+# Online infrastructure preparation
+bash deploy.sh infra install
+# Offline infrastructure preparation (images must already be imported)
+bash deploy.sh --offline infra install
+# Community application installation
+bash deploy.sh openbkn install
 ```
 
-Or supply delivery manifests and an image registry explicitly:
-
-```bash
-sudo bash ./deploy.sh openbkn-ee install \
-  --registry=registry.example:5000 \
-  --version_file=/opt/openbkn/community/openbkn.yaml \
-  --charts_dir=/opt/openbkn/charts \
-  --commercial-manifest=./commercial/0.2.2/commercial-manifest.json
-```
-
-The commercial manifest temporarily excludes `kb-api`; it will not be installed, upgraded or uninstalled, and KB storage values are not required. `--commercial-values` remains available for other releases.
-
-For commercial `--latest`, supplying both `SWR_USER` and `SWR_PASSWORD` lets the installer query the registry using a temporary auth file and create the dedicated `openbkn-commercial-pull` Secret. Commercial workloads receive the Secret reference; Helm hooks using the default ServiceAccount also require appending that reference to it. Existing ServiceAccount references are preserved, and a different existing Secret is never overwritten. Ensure sudo preserves these variables. Without them, use the existing skopeo login and configure Kubernetes pull credentials separately.
-
-For development and testing, use `openbkn-ee install --latest --registry=<host[:port]>` (SWR by default). An optional `--charts_dir` is a cache: reuse archives matching the resolved newest versions and download missing ones from the configured Chart source. The image registry option does not change the Chart source. The checked-out `main` or `release/X.Y.Z` branch determines Chart and commercial image build selection. This requires Git, `skopeo`, GHCR access and access to the selected image registry; authenticate the user running the installer with `skopeo login` for private registries. Image tags must match the branch and the Chart version line. An optional `--version_file` supplies the release composition, with versions resolved again. Components are selected independently, so compatibility is not guaranteed. Use pinned manifests for disconnected deliveries.
-
-Maintain commercial Chart versions, image tags, values and consumers in the commercial manifest. To create a separate preview delivery, use this repository's generator:
-
-```bash
-python3 scripts/gen-commercial-manifest.py \
-  --manifest=commercial/0.2.2/commercial-manifest.json \
-  --out=/tmp/openbkn-commercial-preview \
-  --image-tag=bkn-backend=0.2.2-main.example
-```
-
-Package the installer, commercial assets, matching community manifest and prepared local Charts:
-
-```bash
-python3 scripts/pack-commercial.py \
-  --manifest=commercial/0.2.2/commercial-manifest.json \
-  --community=release-manifests/0.2.2/openbkn.yaml \
-  --charts-dir=/opt/openbkn/charts \
-  --out=/tmp/openbkn-commercial-0.2.2.tar.gz
-```
-
-Packaging reads local inputs only; it does not download Charts or synchronize images. Include data-service Charts in the supplied directory and prepare the internal registry separately. Extract the archive and enter `openbkn-commercial/`, then use `--version_file=./community.yaml --charts_dir=./charts --commercial-manifest=./commercial/commercial-manifest.json` with the actual offline registry and environment values.
-
-KB configuration examples remain in the repository but are not used by this manifest. Images are locked by the delivery, not environment values. Community images use `<registry>/openbkn-ai/...`; commercial images use `<registry>/openbkn-ai-ee/...`. Dependencies sharing a commercial Chart's main registry, including bkn-safe postgres/Hydra images, must also exist at their rendered paths. Configure any separately addressed sidecars, hooks and parsing engines for the internal registry. For authenticated registries, prepare pull Secrets and configure per-release `imagePullSecrets`.
-
-All application Chart archives and their embedded versions are checked before platform bootstrap. Every planned release is rendered before application upgrades, rejecting container images outside the offline registry. Rendering does not verify image availability, architecture or registry credentials; validate node pulls separately. No public fallback is allowed. Development/testing supports `--latest`; do not combine this entry with `--image-tag` or `--runtime-profile`.
-
-For reinstall or upgrade, supply matching new manifests, Charts and commercial arguments. Helm user settings, environment overrides and persistent keys are retained; custom settings take precedence over delivery defaults; explicitly supplied `--commercial-values` can update existing custom settings. Missing/corrupt previously used Eval keys stop installation. Failed partial installs can be retried after repair. Automatic downgrade/database rollback and legacy overlay adoption are out of scope. The new arguments apply to `install` only and do not extend existing uninstall behavior.
+The retired `openbkn-ee` module and `--commercial-manifest` / `--commercial-values` options stop with a pointer to the commercial installer before configuration prompts or installation. Removing these entry points does not uninstall existing releases or delete credentials, buckets or persistent volumes. Use the commercial installer to manage an existing commercial application deployment; shared infrastructure remains available here.
 
 ## Provider runtime delivery profiles
 
-An enterprise bundle supplies per-release values, image coordinates and persistent-key requirements through `--runtime-profile=<JSON>`. The community installer loads declarative data; it contains no enterprise tool definitions and runs no provider-supplied scripts.
+An external provider bundle supplies per-release values, image coordinates and persistent-key requirements through `--runtime-profile=<JSON>`. The community installer loads declarative data; it contains no provider-specific tool definitions and runs no provider-supplied scripts.
 
 ```bash
 bash ./deploy.sh -y openbkn install --version=0.2.2 \
-  --runtime-profile=/path/to/enterprise-bundle/eval-runtime-profile.json
+  --runtime-profile=/path/to/provider-bundle/runtime-profile.json
 ```
 
 The installer renders the actual Charts before writing runtime resources. Initial installs create distinct persistent keys. Upgrades and reinstalls reuse them; missing previously used keys, corruption or conflicting runtime key material stop installation and require restoration. Manual workload settings are incorporated into Helm values, keys become Secret references, and custom service addresses and an explicit disabled state are retained.
 
-The selected profile is retained in the target namespace's `openbkn-runtime-profile` Secret. Subsequent ordinary installs at the same platform version reuse it. Platform version upgrades require a matching new delivery profile, preventing accidental replacement with community images. Other extension providers are never silently overwritten. Enterprise image pull credentials remain part of the existing cluster configuration; database initialization remains owned by the platform migrator.
+The selected profile is retained in the target namespace's `openbkn-runtime-profile` Secret. Subsequent ordinary installs at the same platform version reuse it. Platform version upgrades require a matching new delivery profile, preventing accidental replacement with community images. Other extension providers are never silently overwritten. Provider image pull credentials remain part of the existing cluster configuration; database initialization remains owned by the platform migrator.
 
-The profile names the enterprise image registry and repository, without a lasting tag. Release installs use each Chart's default image tag. `--latest` selects the newest timestamped enterprise image for the checked-out branch once per install (requires `skopeo` when a runtime profile owns an image); `--image-tag=TAG` explicitly selects a tag for profile-owned enterprise images in this install and leaves community images on their selected Charts. Saved profiles from older bundles have their pinned image tags removed on reuse. On `main`, compatibility is checked against the selected Chart version of each profile-owned image release; a different release version still requires a matching profile.
+The profile names the provider image registry and repository, without a lasting tag. Release installs use each Chart's default image tag. `--latest` selects the newest timestamped provider image for the checked-out branch once per install (requires `skopeo` when a runtime profile owns an image); `--image-tag=TAG` explicitly selects a tag for profile-owned provider images in this install and leaves community images on their selected Charts. Saved profiles from older bundles have their pinned image tags removed on reuse. On `main`, compatibility is checked against the selected Chart version of each profile-owned image release; a different release version still requires a matching profile.
 
 Profile `valueEnv` entries map Helm value paths (including nested paths such as `licenseHub.url`) to workload environment names. Nonexclusive mappings retain operator overrides from Helm values and live literal environment settings; profile-owned defaults follow the next profile version. Extension-provider ownership remains governed by `exclusiveValues`.
 Empty or null nonexclusive mappings use the provider default; an empty live value does not erase an existing nonempty Helm override. The installer reads user-supplied Helm values without `--all`, so Chart defaults are not treated as operator overrides.

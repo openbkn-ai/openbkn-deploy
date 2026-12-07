@@ -9,8 +9,6 @@ CORE_NAMESPACE_FROM_CLI="${CORE_NAMESPACE_FROM_CLI:-false}"
 CORE_LOCAL_CHARTS_DIR="${CORE_LOCAL_CHARTS_DIR:-}"
 CORE_VERSION_MANIFEST_FILE="${CORE_VERSION_MANIFEST_FILE:-}"
 CORE_RUNTIME_PROFILE="${CORE_RUNTIME_PROFILE:-}"
-CORE_COMMERCIAL_MANIFEST="${CORE_COMMERCIAL_MANIFEST:-}"
-CORE_COMMERCIAL_VALUES="${CORE_COMMERCIAL_VALUES:-}"
 CORE_IMAGE_TAG="${CORE_IMAGE_TAG:-}"
 CORE_LATEST_SELECTED_BRANCH=""
 
@@ -90,24 +88,9 @@ parse_openbkn_args() {
                 CORE_VERSION_MANIFEST_FILE="$2"
                 shift 2
                 ;;
-            --commercial-values=*)
-                CORE_COMMERCIAL_VALUES="${1#*=}"
-                shift
-                ;;
-            --commercial-values)
-                [[ $# -ge 2 && -n "$2" ]] || return 1
-                CORE_COMMERCIAL_VALUES="$2"
-                shift 2
-                ;;
-            --commercial-manifest=*)
-                CORE_COMMERCIAL_MANIFEST="${1#*=}"
-                [[ -n "$CORE_COMMERCIAL_MANIFEST" ]] || return 1
-                shift
-                ;;
-            --commercial-manifest)
-                [[ $# -ge 2 && -n "$2" ]] || return 1
-                CORE_COMMERCIAL_MANIFEST="$2"
-                shift 2
+            --commercial-manifest|--commercial-manifest=*|--commercial-values|--commercial-values=*)
+                log_error 'Commercial deployment has moved to openbkn-ee/deploy; use openbkn-ee.sh there.'
+                return 1
                 ;;
             --runtime-profile=*)
                 CORE_RUNTIME_PROFILE="${1#*=}"
@@ -210,84 +193,8 @@ parse_openbkn_args() {
                 ;;
         esac
     done
-    if [[ -n "${CORE_COMMERCIAL_MANIFEST:-}${CORE_COMMERCIAL_VALUES:-}" && "${action}" != install ]]; then
-        log_error '--commercial-manifest and --commercial-values are supported by openbkn install only.'
-        return 1
-    fi
     if [[ -n "${CORE_IMAGE_TAG}" ]]; then
         [[ "${CORE_IMAGE_TAG}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { log_error 'Invalid --image-tag'; return 1; }
-    fi
-}
-
-# Select delivery defaults and reject invalid offline inputs before prompting or
-# changing accessAddress. Community aliases keep their existing argument flow.
-_openbkn_prepare_edition() {
-    local module="$1" version registry="${CORE_IMAGE_REGISTRY:-}"
-    [[ "${module}" == openbkn-ee || -n "${CORE_COMMERCIAL_MANIFEST:-}" ]] || return 0
-    if [[ -n "${CORE_RUNTIME_PROFILE:-}${CORE_IMAGE_TAG:-}" ]]; then
-        log_error 'Commercial installation cannot combine --runtime-profile or --image-tag; use the commercial manifest.'
-        return 1
-    fi
-    local latest=false
-    [[ "${CORE_USE_LATEST_MANIFEST:-false}" != true && "${HELM_CHART_VERSION:-}" != dev ]] || latest=true
-    # --registry is a registry host for commercial deliveries: namespaces come
-    # from the manifests. --offline=<host> remains a compatibility spelling.
-    case "${registry}" in
-        swr) registry=swr.cn-east-3.myhuaweicloud.com ;;
-        ghcr) registry=ghcr.io ;;
-    esac
-    if [[ "${OFFLINE_REGISTRY_EXPLICIT:-false}" == true ]]; then
-        if [[ -n "${registry}" && "${registry%/}" != "${OFFLINE_REGISTRY%/}" ]]; then
-            log_error '--registry and --offline specify different image registries.'
-            return 1
-        fi
-        registry="${OFFLINE_REGISTRY}"
-    fi
-    if [[ "${latest}" != true ]]; then
-        [[ -n "${CORE_LOCAL_CHARTS_DIR:-}" && -d "${CORE_LOCAL_CHARTS_DIR}" ]] || {
-            log_error 'Commercial offline installation requires --charts_dir=<existing directory>.'; return 1;
-        }
-    fi
-    if [[ -z "${registry}" ]]; then
-        if [[ "${latest}" == true && "${OFFLINE_MODE:-false}" != true ]]; then
-            registry=swr.cn-east-3.myhuaweicloud.com
-        else
-            registry="${OFFLINE_REGISTRY}"
-        fi
-    fi
-    [[ "${registry}" =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/?$ ]] || {
-        log_error 'Commercial image registry must be a host[:port], without a scheme or namespace.'; return 1;
-    }
-    export OFFLINE_REGISTRY="${registry%/}" OFFLINE_MODE=true
-    if [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" ]]; then
-        version="${HELM_CHART_VERSION:-}"
-        if [[ -n "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
-            version="$(_manifest_strip_quotes "$(_manifest_read_top_level_field "${CORE_VERSION_MANIFEST_FILE}" version)")"
-        elif [[ -z "${version}" || "${version}" == dev ]]; then
-            local platform
-            platform="$(resolve_latest_embedded_release_manifest bkn-foundry)"
-            version="$(_manifest_strip_quotes "$(_manifest_read_top_level_field "${platform}" version)")"
-        fi
-        CORE_COMMERCIAL_MANIFEST="${SCRIPT_DIR}/commercial/${version}/commercial-manifest.json"
-    fi
-    [[ -f "${CORE_COMMERCIAL_MANIFEST}" ]] || {
-        log_error "Commercial manifest not found: ${CORE_COMMERCIAL_MANIFEST}; provide --commercial-manifest."; return 1;
-    }
-    if [[ "${latest}" != true && -z "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
-        version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platformVersion"])' "${CORE_COMMERCIAL_MANIFEST}")" || return 1
-        if [[ -n "${HELM_CHART_VERSION:-}" && "${HELM_CHART_VERSION}" != "${version}" ]]; then
-            log_error '--version does not match the commercial manifest platformVersion.'; return 1
-        fi
-        CORE_VERSION_MANIFEST_FILE="$(resolve_embedded_release_manifest bkn-foundry "${version}")"
-        [[ -f "${CORE_VERSION_MANIFEST_FILE}" ]] || {
-            log_error "No platform manifest for ${version}; provide --version_file."; return 1;
-        }
-    fi
-    if [[ "${latest}" != true ]]; then
-        python3 "${SCRIPT_DIR}/scripts/lib/commercial_manifest.py" --check-only \
-            --manifest "${CORE_COMMERCIAL_MANIFEST}" --community "${CORE_VERSION_MANIFEST_FILE}" \
-            --charts "${CORE_LOCAL_CHARTS_DIR}" --registry "${OFFLINE_REGISTRY}" \
-            --values "${CORE_COMMERCIAL_VALUES:-}" || return 1
     fi
 }
 
@@ -1209,7 +1116,7 @@ _openbkn_helm_upgrade_release() {
 
     # onboard.sh records the default small model in the live ConfigMap; carry it
     # into this upgrade instead of rendering the Chart default back. As the
-    # first --set it beats every values file (the commercial runtime values hold
+    # first --set it beats every values file (the provider runtime values hold
     # the previous release's value), while an operator's own --set still wins.
     if [[ "${release_name}" == bkn-backend || "${release_name}" == ontology-query ]]; then
         local small_model
@@ -2264,7 +2171,7 @@ _install_openbkn_release_local() {
     if [[ -z "${target_version}" ]]; then
         target_version="$(get_local_chart_version "${chart_tgz}")"
     fi
-    if [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" && "${release_name}" != agent-observability && "${release_name}" != sandbox ]] && _openbkn_should_skip_upgrade "${release_name}" "${namespace}" "${chart_name}" "${target_version}"; then
+    if [[ "${release_name}" != agent-observability && "${release_name}" != sandbox ]] && _openbkn_should_skip_upgrade "${release_name}" "${namespace}" "${chart_name}" "${target_version}"; then
         return 0
     fi
 
@@ -2277,11 +2184,6 @@ _install_openbkn_release_local() {
         "--wait" "--timeout=600s"
     )
 
-    if [[ -n "${CORE_COMMERCIAL_MANIFEST:-}" && -n "${_OPENBKN_COMMERCIAL_DIR:-}" && -f "${_OPENBKN_COMMERCIAL_DIR}/registry-auth.json" ]]; then
-        export OPENBKN_COMMERCIAL_IMAGE_PREFIX="${OFFLINE_REGISTRY%/}/openbkn-ai-ee/"
-        export OPENBKN_COMMERCIAL_PULL_SECRET="openbkn-commercial-pull"
-        helm_args+=(--post-renderer "${SCRIPT_DIR}/scripts/lib/commercial_post_render.py")
-    fi
     if _openbkn_has_runtime_values "${release_name}"; then
         helm_args+=("-f" "${_OPENBKN_RUNTIME_DIR}/${release_name}.values.json")
     fi
@@ -2303,7 +2205,7 @@ _install_openbkn_release_local() {
         local runtime_image_key runtime_image_value
         while IFS=$'\t' read -r runtime_image_key runtime_image_value; do
             [[ -n "${runtime_image_key}" ]] || continue
-            [[ "${runtime_image_key}" != registry || "${OFFLINE_MODE:-false}" != true || -n "${CORE_COMMERCIAL_MANIFEST:-}" ]] || continue
+            [[ "${runtime_image_key}" != registry || "${OFFLINE_MODE:-false}" != true ]] || continue
             helm_args+=("--set-string" "image.${runtime_image_key}=${runtime_image_value}")
         done < <(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get("image",{}); [print(k+"\t"+str(v[k])) for k in ("registry","repository","tag") if k in v]' "${_OPENBKN_RUNTIME_DIR}/${release_name}.values.json")
     fi
@@ -2337,7 +2239,7 @@ _install_openbkn_release_repo() {
         target_version=$(get_repo_chart_latest_version "${helm_repo_name}" "${chart_name}")
     fi
 
-    if [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" && "${release_name}" != agent-observability && "${release_name}" != sandbox ]] && _openbkn_should_skip_upgrade "${release_name}" "${namespace}" "${chart_name}" "${target_version}"; then
+    if [[ "${release_name}" != agent-observability && "${release_name}" != sandbox ]] && _openbkn_should_skip_upgrade "${release_name}" "${namespace}" "${chart_name}" "${target_version}"; then
         return 0
     fi
 
@@ -2375,11 +2277,6 @@ _install_openbkn_release_repo() {
 
     helm_args+=("--devel")
 
-    if [[ -n "${CORE_COMMERCIAL_MANIFEST:-}" && -n "${_OPENBKN_COMMERCIAL_DIR:-}" && -f "${_OPENBKN_COMMERCIAL_DIR}/registry-auth.json" ]]; then
-        export OPENBKN_COMMERCIAL_IMAGE_PREFIX="${OFFLINE_REGISTRY%/}/openbkn-ai-ee/"
-        export OPENBKN_COMMERCIAL_PULL_SECRET="openbkn-commercial-pull"
-        helm_args+=(--post-renderer "${SCRIPT_DIR}/scripts/lib/commercial_post_render.py")
-    fi
     if _openbkn_has_runtime_values "${release_name}"; then
         helm_args+=("-f" "${_OPENBKN_RUNTIME_DIR}/${release_name}.values.json")
     fi
@@ -2401,7 +2298,7 @@ _install_openbkn_release_repo() {
         local runtime_image_key runtime_image_value
         while IFS=$'\t' read -r runtime_image_key runtime_image_value; do
             [[ -n "${runtime_image_key}" ]] || continue
-            [[ "${runtime_image_key}" != registry || "${OFFLINE_MODE:-false}" != true || -n "${CORE_COMMERCIAL_MANIFEST:-}" ]] || continue
+            [[ "${runtime_image_key}" != registry || "${OFFLINE_MODE:-false}" != true ]] || continue
             helm_args+=("--set-string" "image.${runtime_image_key}=${runtime_image_value}")
         done < <(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])).get("image",{}); [print(k+"\t"+str(v[k])) for k in ("registry","repository","tag") if k in v]' "${_OPENBKN_RUNTIME_DIR}/${release_name}.values.json")
     fi
@@ -2642,7 +2539,6 @@ install_openbkn() (
     # Confine traps and prepared AO arguments to this installation invocation.
     _OPENBKN_AUDIT_PLAN_DIR=""
     _OPENBKN_AUDIT_READY=false
-    _OPENBKN_COMMERCIAL_DIR=""
     trap '_openbkn_audit_cleanup; _openbkn_runtime_cleanup' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -2651,7 +2547,6 @@ install_openbkn() (
 
 _install_openbkn_impl() {
     log_info "Installing BKN Foundry services via Helm..."
-    _openbkn_prepare_commercial_manifest || return 1
     _openbkn_resolve_latest_manifest || return 1
    if [[ "${OFFLINE_MODE}" != "true" ]]; then
         setup_dockerhub_mirror "${CORE_DOCKERHUB_MIRROR}"
@@ -2730,10 +2625,6 @@ _install_openbkn_impl() {
                 _install_openbkn_release_repo "${runtime_release}" "${namespace}" "${HELM_CHART_REPO_NAME}" "${runtime_version}" --runtime-prepare-only || return 1
             fi
         done < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["releases"]))' "${_OPENBKN_RUNTIME_DIR}/profile.json")
-        if [[ -n "${CORE_COMMERCIAL_MANIFEST:-}" && -n "${_OPENBKN_COMMERCIAL_DIR:-}" && -f "${_OPENBKN_COMMERCIAL_DIR}/registry-auth.json" ]]; then
-            python3 "${SCRIPT_DIR}/scripts/lib/commercial_auth.py" --namespace "${namespace}" \
-                --auth-file "${_OPENBKN_COMMERCIAL_DIR}/registry-auth.json" || return 1
-        fi
         python3 "${SCRIPT_DIR}/scripts/lib/runtime_profile.py" apply --state "${_OPENBKN_RUNTIME_DIR}" --namespace "${namespace}" || return 1
     fi
 
@@ -2923,10 +2814,6 @@ uninstall_openbkn() {
 # Runtime delivery data belongs to its provider. The community installer only
 # knows the generic values, key-generation and rendered-configuration contract.
 _openbkn_runtime_cleanup() {
-    if [[ -n "${_OPENBKN_COMMERCIAL_DIR:-}" ]]; then
-        rm -rf "${_OPENBKN_COMMERCIAL_DIR}"
-        _OPENBKN_COMMERCIAL_DIR=""
-    fi
     if [[ -n "${_OPENBKN_RUNTIME_DIR:-}" ]]; then
         rm -rf "${_OPENBKN_RUNTIME_DIR}"
         _OPENBKN_RUNTIME_DIR=""
@@ -2949,92 +2836,8 @@ _openbkn_prepare_runtime_profile() {
     _OPENBKN_RUNTIME_DIR="$(mktemp -d)" || return 1
     chmod 700 "${_OPENBKN_RUNTIME_DIR}"
     version="$(_manifest_strip_quotes "$(_manifest_read_top_level_field "${CORE_VERSION_MANIFEST_FILE}" version)")"
-    local -a commercial_args=()
-    [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" ]] || commercial_args+=(--commercial)
     python3 "${SCRIPT_DIR}/scripts/lib/runtime_profile.py" prepare \
         --state "${_OPENBKN_RUNTIME_DIR}" --namespace "${namespace}" \
         --profile "${CORE_RUNTIME_PROFILE:-}" --version "${version}" --releases "$@" \
-        "${chart_versions[@]}" "${commercial_args[@]}" --latest-branch "${CORE_LATEST_SELECTED_BRANCH}" --image-tag "${CORE_IMAGE_TAG}"
-}
-
-# Compile only explicitly requested commercial deliveries; existing entry points stay unchanged.
-_openbkn_prepare_commercial_manifest() {
-    if [[ -z "${CORE_COMMERCIAL_MANIFEST:-}" ]]; then
-        [[ -z "${CORE_COMMERCIAL_VALUES:-}" ]] || { log_error '--commercial-values requires --commercial-manifest'; return 1; }
-        return 0
-    fi
-    if [[ "${OFFLINE_MODE:-false}" != true || -n "${CORE_RUNTIME_PROFILE:-}" || -n "${CORE_IMAGE_TAG:-}" ]]; then
-        log_error 'Commercial installation requires its selected image registry and locked manifest; do not combine --runtime-profile or --image-tag.'
-        return 1
-    fi
-    local latest=false chart_name chart_version
-    [[ "${CORE_USE_LATEST_MANIFEST:-false}" != true && "${HELM_CHART_VERSION:-}" != dev ]] || latest=true
-    if [[ "${latest}" != true && ( -z "${CORE_LOCAL_CHARTS_DIR:-}" || ! -d "${CORE_LOCAL_CHARTS_DIR}" ) ]]; then
-        log_error 'Commercial offline installation requires --charts_dir=<existing directory>.'
-        return 1
-    fi
-    _OPENBKN_COMMERCIAL_DIR="$(mktemp -d)" || return 1
-    if [[ "${CORE_USE_LATEST_MANIFEST:-false}" == true || "${HELM_CHART_VERSION:-}" == dev ]]; then
-        local -a latest_template=()
-        if [[ -n "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
-            latest_template=(--community-template "${CORE_VERSION_MANIFEST_FILE}")
-        fi
-        log_info 'Commercial --latest: resolving Chart and image versions for the current branch.'
-        python3 "${SCRIPT_DIR}/scripts/lib/commercial_latest.py" --repo "${SCRIPT_DIR}" \
-            --manifest "${CORE_COMMERCIAL_MANIFEST}" --out "${_OPENBKN_COMMERCIAL_DIR}" \
-            --registry "${OFFLINE_REGISTRY}" "${latest_template[@]}" || return 1
-        CORE_COMMERCIAL_MANIFEST="${_OPENBKN_COMMERCIAL_DIR}/commercial/commercial-manifest.json"
-        CORE_VERSION_MANIFEST_FILE="${_OPENBKN_COMMERCIAL_DIR}/community.yaml"
-        CORE_USE_LATEST_MANIFEST=false
-        [[ "${HELM_CHART_VERSION:-}" != dev ]] || HELM_CHART_VERSION=""
-        CORE_LATEST_SELECTED_BRANCH=""
-    fi
-    if [[ ! -f "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
-        log_error 'Commercial installation requires an existing --version_file, or --latest.'
-        return 1
-    fi
-    CORE_LOCAL_CHARTS_DIR="$(_openbkn_download_charts_dir)" || return 1
-    # Validate the delivery before downloading; only absent locked Charts may fall back.
-    python3 "${SCRIPT_DIR}/scripts/lib/commercial_manifest.py" \
-        --manifest "${CORE_COMMERCIAL_MANIFEST}" --community "${CORE_VERSION_MANIFEST_FILE}" \
-        --charts "${CORE_LOCAL_CHARTS_DIR}" --registry "${OFFLINE_REGISTRY}" \
-        --values "${CORE_COMMERCIAL_VALUES:-}" --out "${_OPENBKN_COMMERCIAL_DIR}" \
-        --missing-charts "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv" || return 1
-    if [[ -s "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv" ]]; then
-        if [[ "${latest}" != true ]]; then
-            log_error "Commercial offline installation is missing locked Charts in ${CORE_LOCAL_CHARTS_DIR}:"
-            while IFS=$'\t' read -r chart_name chart_version; do
-                log_error "  ${chart_name}-${chart_version}.tgz"
-            done < "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv"
-            log_error 'Prepare matching delivery manifests and Chart packages; remote downloads require --latest (testing only).'
-            return 1
-        fi
-        log_info "Local commercial/platform Charts are missing; downloading locked versions from the official/configured Chart source."
-        ensure_helm_available || return 1
-        parse_manifest_source "${CORE_VERSION_MANIFEST_FILE}"
-        ensure_chart_source "${HELM_CHART_REPO_NAME:-openbkn}" "${HELM_CHART_REPO_URL:-https://openbkn-ai.github.io/helm-repo/}" || return 1
-        while IFS=$'\t' read -r chart_name chart_version; do
-            if ! download_chart_to_cache "${CORE_LOCAL_CHARTS_DIR}" "${HELM_CHART_REPO_NAME:-openbkn}" "${chart_name}" "${chart_version}" false; then
-                log_error "Cannot download ${chart_name} ${chart_version}; provide this exact Chart in --charts_dir or check Chart source access."
-                return 1
-            fi
-        done < "${_OPENBKN_COMMERCIAL_DIR}/missing-charts.tsv"
-    fi
-    python3 "${SCRIPT_DIR}/scripts/lib/commercial_manifest.py" \
-        --manifest "${CORE_COMMERCIAL_MANIFEST}" --community "${CORE_VERSION_MANIFEST_FILE}" \
-        --charts "${CORE_LOCAL_CHARTS_DIR}" --registry "${OFFLINE_REGISTRY}" \
-        --values "${CORE_COMMERCIAL_VALUES:-}" --out "${_OPENBKN_COMMERCIAL_DIR}" || return 1
-    if [[ -f "${_OPENBKN_COMMERCIAL_DIR}/registry-auth.json" ]]; then
-        python3 - "${_OPENBKN_COMMERCIAL_DIR}/runtime.json" <<'PYCODE'
-import json, sys
-path = sys.argv[1]
-with open(path) as stream:
-    profile = json.load(stream)
-profile['commercialPullSecret'] = 'openbkn-commercial-pull'
-with open(path, 'w') as stream:
-    json.dump(profile, stream)
-PYCODE
-    fi
-    CORE_VERSION_MANIFEST_FILE="${_OPENBKN_COMMERCIAL_DIR}/platform.yaml"
-    CORE_RUNTIME_PROFILE="${_OPENBKN_COMMERCIAL_DIR}/runtime.json"
+        "${chart_versions[@]}" --latest-branch "${CORE_LATEST_SELECTED_BRANCH}" --image-tag "${CORE_IMAGE_TAG}"
 }

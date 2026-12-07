@@ -69,7 +69,7 @@ echo 'PASS: community install ignores commercial authentication artifacts'
 
 # The default small model onboard wrote into the live ConfigMap survives an
 # installer re-run. It is the first --set: above every values file, including a
-# commercial runtime values file still holding the previous release's model, and
+# provider runtime values file still holding the previous release's model, and
 # below the operator's own --set values that follow it.
 SCRIPT_DIR="${ROOT}"
 kubectl() {
