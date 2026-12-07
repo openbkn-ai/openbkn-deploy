@@ -24,7 +24,7 @@ embedding:
     batch_size: 10
     max_tokens: 512
     embedding_dim: 1024
-    # Mark one embedding as the default for BKN semantic search (bkn-backend + ontology-query)
+    # Mark one embedding as the default for BKN semantic search (bkn-backend)
     set_as_bkn_default: true
 
 # Optional: reranker (same fields as above but model_type: reranker, no embedding_dim)

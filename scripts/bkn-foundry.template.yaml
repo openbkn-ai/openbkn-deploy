@@ -38,9 +38,6 @@ releases:
   bkn-backend:
     chart: bkn-backend
     version: main
-  ontology-query:
-    chart: ontology-query
-    version: main
   oss-gateway-backend:
     chart: oss-gateway-backend
     version: main

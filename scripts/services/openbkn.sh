@@ -743,25 +743,6 @@ _openbkn_trace_profile_sets() {
                 "bknTrace.evidencePublisher.retryBackoffMs=100"
             )
             ;;
-        ontology-query)
-            _openbkn_trace_admission_values "bknTrace.evidencePublisher"
-            CORE_RELEASE_EXTRA_SETS+=(
-                "bknTrace.evidencePublisher.enabled=true"
-                "bknTrace.evidencePublisher.brokers=$(_openbkn_trace_kafka_brokers)"
-                "bknTrace.evidencePublisher.usernameSecretName=${OPENBKN_TRACE_KAFKA_SECRET}"
-                "bknTrace.evidencePublisher.usernameSecretKey=username"
-                "bknTrace.evidencePublisher.passwordSecretName=${OPENBKN_TRACE_KAFKA_SECRET}"
-                "bknTrace.evidencePublisher.passwordSecretKey=password"
-                "bknTrace.evidencePublisher.producerId=ontology-query"
-                "bknTrace.evidencePublisher.workloadIdentity=ontology-query"
-                "bknTrace.evidencePublisher.producerStreamId=ontology-query"
-                "bknTrace.evidencePublisher.queueMaxRecords=4096"
-                "bknTrace.evidencePublisher.queueMaxBytes=67108864"
-                "bknTrace.evidencePublisher.maxRecordBytes=1048576"
-                "bknTrace.evidencePublisher.maxAttempts=3"
-                "bknTrace.evidencePublisher.retryBackoffMs=100"
-            )
-            ;;
         agent-operator-integration)
             _openbkn_trace_admission_values_operator "observability.evidence.publisher"
             CORE_RELEASE_EXTRA_SETS+=(
@@ -816,7 +797,6 @@ _OPENBKN_TRACE_EVIDENCE_PRODUCERS=(
     agent-retrieval
     vega-backend
     bkn-backend
-    ontology-query
     bkn-agent
     agent-operator-integration
 )
@@ -1118,7 +1098,7 @@ _openbkn_helm_upgrade_release() {
     # into this upgrade instead of rendering the Chart default back. As the
     # first --set it beats every values file (the provider runtime values hold
     # the previous release's value), while an operator's own --set still wins.
-    if [[ "${release_name}" == bkn-backend || "${release_name}" == ontology-query ]]; then
+    if [[ "${release_name}" == bkn-backend ]]; then
         local small_model
         small_model="$(kubectl get configmap "${release_name}-cm" -n "${namespace}" -o json 2>/dev/null |
             python3 "${SCRIPT_DIR}/scripts/lib/model_defaults.py" --name 2>/dev/null || true)"
@@ -1284,7 +1264,7 @@ _openbkn_warn_unwired_evidence_producers() {
         done
         if [[ "${release_name}" == "agent-retrieval" || "${release_name}" == "bkn-agent" ]]; then
             [[ "${has_kafka_publisher}" == true && "${has_kafka_secret}" == true && "${has_artifact_url}" == true && "${has_artifact_secret}" == true ]] || unwired_evidence+=("${release_name}")
-        elif [[ "${release_name}" == "bkn-backend" || "${release_name}" == "ontology-query" || "${release_name}" == "agent-operator-integration" ]]; then
+        elif [[ "${release_name}" == "bkn-backend" || "${release_name}" == "agent-operator-integration" ]]; then
             [[ "${has_kafka_publisher}" == true && "${has_kafka_secret}" == true ]] || unwired_evidence+=("${release_name}")
         else
             [[ "${has_ingest_url}" == true && "${has_ingest_secret}" == true ]] || unwired_evidence+=("${release_name}")
@@ -1847,8 +1827,7 @@ _openbkn_release_extra_sets() {
         fi
     elif [[ "${release_name}" == "agent-retrieval" || "${release_name}" == "otelcol-contrib" ||
             "${release_name}" == "vega-backend" || "${release_name}" == "bkn-backend" ||
-            "${release_name}" == "ontology-query" || "${release_name}" == "agent-operator-integration" ||
-            "${release_name}" == "bkn-agent" ]]; then
+            "${release_name}" == "agent-operator-integration" || "${release_name}" == "bkn-agent" ]]; then
         # This list gates _openbkn_trace_profile_sets: a release absent here
         # never reaches the case inside it, however complete that case looks.
         # Adding a producer means adding it in both places.
@@ -2090,7 +2069,7 @@ _openbkn_should_skip_upgrade() {
         return 0
     fi
     case "${release_name}" in
-        agent-observability|bkn-backend|ontology-query|agent-retrieval|agent-operator-integration|bkn-agent|otelcol-contrib)
+        agent-observability|bkn-backend|agent-retrieval|agent-operator-integration|bkn-agent|otelcol-contrib)
             CORE_RELEASE_EXTRA_SETS=()
             CORE_RELEASE_EXTRA_SET_STRINGS=()
             _openbkn_trace_control_profile_matches "${release_name}" "${namespace}"
@@ -2391,7 +2370,7 @@ _openbkn_apply_default_set_values() {
     #   - mac dev: see deploy/dev/lib/mac_common.sh (mac_common_init)
     #   - k3s    : see bkn_apply_k3s_lightweight_defaults in common.sh
     # Apply uniformly to every Core release; per-release tuning (e.g. larger limit for
-    # ontology-query) can be added later if a service consistently OOMs at install time.
+    # bkn-backend) can be added later if a service consistently OOMs at install time.
     local _openbkn_resource_set
     _openbkn_resource_set=0
     if [[ -n "${OPENBKN_CORE_REQ_CPU:-}" ]]; then
@@ -2737,6 +2716,7 @@ _install_openbkn_impl() {
 # 格式：每行一个 "<release>|<原因，含关联 issue/PR>"。
 _OPENBKN_RETIRED_RELEASES=(
     "capabilities-lab|合并进 operator-integration（#324/#350）；旧 Ingress 与 agent-operator-integration 的 /api/capabilities-lab/v1 同 path"
+    "ontology-query|0.3.0 并入 bkn-backend（openbkn-ai/bkn-foundry#3570）；旧 Ingress 与 bkn-backend 的 /api/ontology-query/ 同 path"
 )
 
 # 判断某个 Helm release 是否存在（任意状态：deployed/failed/pending 皆算）。
@@ -2759,12 +2739,21 @@ _openbkn_should_show_bkn_safe_initial_password() {
 # 逐条退役 _OPENBKN_RETIRED_RELEASES 中仍存在的 release。
 # 幂等：不存在则跳过。失败只告警不中断——退役失败不应让整个 install/upgrade 挂掉。
 # 由 install_openbkn 在装完全部在册 release 之后调用，确保承接方已就绪、无服务空窗。
+# 目标版本 manifest 仍声明的 release 不退役：用本脚本安装旧版本（如 0.2.x 仍带
+# ontology-query）时，刚装好的 release 不能被当成历史残留卸掉。
 _openbkn_uninstall_retired_releases() {
     local namespace="$1"
-    local entry release_name reason
+    local entry release_name reason declared
+    declared=" "
+    if _openbkn_require_version_manifest >/dev/null 2>&1; then
+        declared=" $(_openbkn_release_names 2>/dev/null | tr '\n' ' ') "
+    fi
     for entry in "${_OPENBKN_RETIRED_RELEASES[@]}"; do
         release_name="${entry%%|*}"
         reason="${entry#*|}"
+        if [[ "${declared}" == *" ${release_name} "* ]]; then
+            continue
+        fi
         if _openbkn_release_exists "${release_name}" "${namespace}"; then
             log_warn "Retiring release '${release_name}' (${reason})"
             local helm_err

@@ -325,8 +325,8 @@ not_contains "retrieval has no static revision" "${ar_sets}" "capturePolicyRevis
 not_contains "retrieval has no HTTP evidence ingest" "${ar_sets}" "observability.evidence.ingest_url="
 not_contains "retrieval has no query gateway Secret" "${ar_sets}" "gateway_token_secret_name="
 
-# bkn-backend is migrated to Kafka; ontology-query deliberately remains on its
-# Ontology uses the same frozen Kafka producer contract as bkn-backend.
+# bkn-backend (which serves the ontology-query routes since 0.3.0) publishes
+# Evidence through Kafka.
 # vega-backend is an Evidence producer on an older chart generation: same three
 # facts, different keys. Its chart defaults ingestTokenSecretName to empty and
 # the template only injects the token env when that name is set, so leaving it
@@ -364,21 +364,11 @@ contains "bkn-backend bounds retry attempts" "${bkn_backend_sets}" "bknTrace.evi
 not_contains "bkn-backend has no legacy ingest URL" "${bkn_backend_sets}" "bknTrace.evidence.ingestUrl="
 not_contains "bkn-backend has no legacy outbox" "${bkn_backend_sets}" "bknTrace.producerOutbox."
 
+# ontology-query is merged into bkn-backend: the installer wires it no more.
 CORE_RELEASE_EXTRA_SETS=()
+CORE_RELEASE_EXTRA_SET_STRINGS=()
 _openbkn_release_extra_sets ontology-query openbkn
-ontology_query_sets="${CORE_RELEASE_EXTRA_SETS[*]:-}"
-ontology_query_string_sets="${CORE_RELEASE_EXTRA_SET_STRINGS[*]:-}"
-contains "ontology-query enables Kafka evidence publisher" "${ontology_query_sets}" "bknTrace.evidencePublisher.enabled=true"
-contains "ontology-query uses Kafka bootstrap" "${ontology_query_sets}" "bknTrace.evidencePublisher.brokers="
-contains "ontology-query uses Kafka username Secret" "${ontology_query_sets}" "bknTrace.evidencePublisher.usernameSecretName=${OPENBKN_TRACE_KAFKA_SECRET}"
-contains "ontology-query uses Kafka password Secret" "${ontology_query_sets}" "bknTrace.evidencePublisher.passwordSecretName=${OPENBKN_TRACE_KAFKA_SECRET}"
-contains "ontology-query has stable producer identity" "${ontology_query_sets}" "bknTrace.evidencePublisher.producerId=ontology-query"
-contains "ontology-query has stable workload identity" "${ontology_query_sets}" "bknTrace.evidencePublisher.workloadIdentity=ontology-query"
-contains "ontology-query has stable stream identity" "${ontology_query_sets}" "bknTrace.evidencePublisher.producerStreamId=ontology-query"
-not_contains "internal admission needs no credentials" "${ontology_query_string_sets}" "bknTrace.evidencePublisher.traceAdmission.clientID="
-not_contains "ontology-query has no static policy revision" "${ontology_query_sets}${ontology_query_string_sets}" "capturePolicyRevision="
-not_contains "ontology-query has no legacy ingest URL" "${ontology_query_sets}" "bknTrace.evidence.ingestUrl="
-not_contains "ontology-query has no legacy outbox" "${ontology_query_sets}" "bknTrace.producerOutbox."
+not_contains "ontology-query is no evidence producer" "${CORE_RELEASE_EXTRA_SETS[*]:-}" "bknTrace.evidencePublisher."
 
 CORE_RELEASE_EXTRA_SETS=()
 CORE_RELEASE_EXTRA_SET_STRINGS=()

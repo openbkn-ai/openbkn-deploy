@@ -3,11 +3,13 @@
 # 与 deploy/scripts/lib/preflight_checks_test.sh 同风格：source 真实脚本、mock
 # 外部命令、断言计数。
 #
-# 覆盖历史 release 退役逻辑的四个不变量：
+# 覆盖历史 release 退役逻辑的不变量：
 #   1. 清单里存在的 release 都会被 uninstall
 #   2. 不存在的 release 跳过（幂等——重复 install/upgrade 不重复卸载）
 #   3. 清单全不存在时一个都不卸
 #   4. 单个 uninstall 失败不中断，继续处理其余项并告警
+#   5. 目标版本 manifest 仍声明的 release 不退役（用新脚本装旧版本）
+#   6. 真实退役清单包含 0.3.0 并入 bkn-backend 的 ontology-query
 set -uo pipefail
 
 ONE_FAILED=0
@@ -55,6 +57,14 @@ helm() {
     esac
 }
 
+# 真实清单在被下面的可控清单覆盖前先取出来，供用例7断言。
+REAL_RETIRED=" ${_OPENBKN_RETIRED_RELEASES[*]%%|*} "
+
+# manifest：MANIFEST_RELEASES 为空时视为解析不到 manifest。
+MANIFEST_RELEASES=""
+_openbkn_require_version_manifest() { [[ -n "${MANIFEST_RELEASES}" ]]; }
+_openbkn_release_names() { tr ' ' '\n' <<<"${MANIFEST_RELEASES}"; }
+
 # 用可控清单覆盖真实退役清单，避免测试跟随 capabilities-lab 之类真实条目漂移。
 _OPENBKN_RETIRED_RELEASES=("svc-a|reason a" "svc-b|reason b|含额外竖线")
 
@@ -98,6 +108,18 @@ HELM_UNINSTALL_FAIL=""
 reset
 _openbkn_uninstall_retired_releases "ns" >/dev/null 2>&1
 check "reason-with-pipe-parses-release" "$(calls)" "svc-b"
+
+# --- 用例6：目标 manifest 仍声明 svc-a（装旧版本）→ 只卸 svc-b ---
+HELM_EXISTS="svc-a svc-b"
+HELM_UNINSTALL_FAIL=""
+MANIFEST_RELEASES="bkn-backend svc-a"
+reset
+_openbkn_uninstall_retired_releases "ns" >/dev/null 2>&1
+check "declared-in-manifest-kept" "$(calls)" "svc-b"
+MANIFEST_RELEASES=""
+
+# --- 用例7：真实清单退役 ontology-query（0.3.0 并入 bkn-backend）---
+[[ "${REAL_RETIRED}" == *" ontology-query "* ]] && ok || fail "real list retires ontology-query: [${REAL_RETIRED}]"
 
 rm -f "${CALLS_FILE}"
 

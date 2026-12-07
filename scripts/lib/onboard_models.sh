@@ -79,24 +79,16 @@ PY
     rm -f "${jtmp}"
 }
 
-# True iff both BKN ConfigMaps in this namespace already have defaultSmallModelEnabled+Name.
+# True iff the BKN ConfigMap in this namespace already has defaultSmallModelEnabled+Name.
 onboard_bkn_cm_already_patched() {
     local ns="${1:-bkn}"
-    local n1 n2
-    n1="$(onboard_bkn_cm_default_small_model_name "${ns}" bkn-backend-cm | head -n1)"
-    n2="$(onboard_bkn_cm_default_small_model_name "${ns}" ontology-query-cm | head -n1)"
-    [[ -n "${n1}" && -n "${n2}" ]]
+    [[ -n "$(onboard_bkn_cm_default_small_model_name "${ns}" bkn-backend-cm | head -n1)" ]]
 }
 
-# Print the BKN default small-model name when both ConfigMaps agree; empty otherwise.
+# Print the BKN default small-model name; empty when none is set.
 onboard_bkn_cm_current_default_name() {
     local ns="${1:-bkn}"
-    local n1 n2
-    n1="$(onboard_bkn_cm_default_small_model_name "${ns}" bkn-backend-cm | head -n1)"
-    n2="$(onboard_bkn_cm_default_small_model_name "${ns}" ontology-query-cm | head -n1)"
-    if [[ -n "${n1}" && "${n1}" == "${n2}" ]]; then
-        echo "${n1}"
-    fi
+    onboard_bkn_cm_default_small_model_name "${ns}" bkn-backend-cm | head -n1
 }
 
 # Args: model_name, model_series, max_model_len, api_key, api_model, api_url, [model_type]
@@ -319,7 +311,7 @@ onboard_ensure_yaml_dep() {
     return 1
 }
 
-# Apply embedded YAML in ConfigMap (bkn-backend-cm, ontology-query-cm); see helm *-config.yaml keys
+# Apply embedded YAML in ConfigMap (bkn-backend-cm); see helm *-config.yaml keys
 onboard_upsert_cm_embedded_yaml() {
     local ns="$1" cmname="$2" dname="$3" # ymlkey optional 4th not needed — auto-detect
 
@@ -398,7 +390,7 @@ onboard_upsert_cm_embedded_yaml() {
     return 0
 }
 
-# Restart BKN / ontology-query after ConfigMap change
+# Restart bkn-backend after a ConfigMap change
 onboard_rollout_restart() {
     local ns="$1"
     local name="$2"
@@ -416,6 +408,5 @@ onboard_rollout_restart() {
 onboard_bkn_rollout() {
     local ns="$1"
     onboard_rollout_restart "${ns}" "bkn-backend"
-    onboard_rollout_restart "${ns}" "ontology-query"
-    onboard_log_info "Rollout signalled for bkn-backend and ontology-query"
+    onboard_log_info "Rollout signalled for bkn-backend"
 }

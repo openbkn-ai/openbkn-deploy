@@ -107,3 +107,18 @@ while IFS= read -r pod; do
   esac
 done
 ```
+
+## Retired releases
+
+Some releases are merged into others and leave the version manifest. After every
+release of the manifest is up, the installer uninstalls the retired ones it still
+finds (`_OPENBKN_RETIRED_RELEASES` in `scripts/services/openbkn.sh`), so their
+Ingress paths no longer compete with the release that took them over. A release
+the target manifest still declares is never retired, so installing an older
+version with this installer keeps it.
+
+From 0.3.0, `ontology-query` is part of `bkn-backend`. bkn-backend serves
+`/api/ontology-query/v1`, `/v2` and `/in/v1`; the upgrade takes the cursor key of
+the old `ontology-query-query-cursor` Secret, so query cursors issued before the
+upgrade keep paging. Deployments that point internal callers at
+`ontology-query-svc` themselves must switch them to `bkn-backend-svc:13014`.

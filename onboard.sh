@@ -241,7 +241,7 @@ usage() {
     echo "    - openbkn admin / console admin handles user ops. ADP impex uses user test with all role list"
     echo "      roles (typically three business admins), then  openbkn auth  as  test .  -y  generates its password into  ~/.openbkn-ai/test-user-password  (override: ONBOARD_TEST_USER_PASSWORD) ."
     echo "  --namespace=NS           Override K8s namespace (default: NAMESPACE env, else namespace: in CONFIG_YAML_PATH, else openbkn)"
-    echo "  --enable-bkn-search      Only patch bkn/ontology ConfigMaps and rollout"
+    echo "  --enable-bkn-search      Only patch the bkn-backend ConfigMap and rollout"
     echo "  --bkn-embedding-name=X   Required with --enable-bkn-search (registered model_name)"
     echo "  --skip-bkn               With --config: register models but skip BKN + rollout"
     echo "  -h, --help"
@@ -816,7 +816,6 @@ onboard_recommend_admin_cli() {
 onboard_do_bkn_bash() {
     local emb_name="$1"
     onboard_upsert_cm_embedded_yaml "${NAMESPACE}" "bkn-backend-cm" "${emb_name}" || return 1
-    onboard_upsert_cm_embedded_yaml "${NAMESPACE}" "ontology-query-cm" "${emb_name}" || return 1
     onboard_bkn_rollout "${NAMESPACE}" || return 1
 }
 
@@ -965,7 +964,7 @@ if [[ "${INTERACTIVE}" == "true" ]]; then
             read -r -p "embedding_dim [1024]: " em_dim
             read -r -p "batch_size [10] (texts per embedding request; DashScope text-embedding-v* caps at 10): " em_batch
             if [[ -n "${_bkn_current_default}" ]]; then
-                read -r -p "BKN default is currently [${_bkn_current_default}]. Set [${em_n}] as the new BKN default (will patch ConfigMaps and restart bkn-backend / ontology-query)? [y/N]: " em_bkn
+                read -r -p "BKN default is currently [${_bkn_current_default}]. Set [${em_n}] as the new BKN default (will patch the ConfigMap and restart bkn-backend)? [y/N]: " em_bkn
                 if [[ "${em_bkn}" =~ ^[Yy] ]]; then
                     _new_em_set_default="true"
                 fi
@@ -1022,7 +1021,7 @@ if [[ "${INTERACTIVE}" == "true" ]]; then
     #   2) BKN default is set — operator wants to switch to a different existing embedding.
     if [[ "${SKIP_BKN}" != "true" && -z "${bkn_default_name}" && "${_existing_sm_count}" -gt 0 ]]; then
         if [[ -z "${_bkn_current_default}" ]]; then
-            read -r -p "Use one of the already-registered embeddings as the BKN default (will patch ConfigMaps and restart bkn-backend / ontology-query)? [Y/n]: " _use_existing_em
+            read -r -p "Use one of the already-registered embeddings as the BKN default (will patch the ConfigMap and restart bkn-backend)? [Y/n]: " _use_existing_em
             _use_existing_em_apply="true"
             if [[ "${_use_existing_em}" =~ ^[Nn] ]]; then
                 _use_existing_em_apply="false"
@@ -1060,9 +1059,9 @@ if [[ "${INTERACTIVE}" == "true" ]]; then
         # User explicitly chose a (new) default — patch and restart, even if CMs were already patched (the name changed).
         onboard_do_bkn_bash "${bkn_default_name}" || exit 1
         if [[ -n "${_bkn_current_default}" && "${_bkn_current_default}" != "${bkn_default_name}" ]]; then
-            ONBOARD_REPORT_BKN_CM="re-patched (defaultSmallModelName ${_bkn_current_default} -> ${bkn_default_name}); bkn-backend & ontology-query restarted"
+            ONBOARD_REPORT_BKN_CM="re-patched (defaultSmallModelName ${_bkn_current_default} -> ${bkn_default_name}); bkn-backend restarted"
         else
-            ONBOARD_REPORT_BKN_CM="patched (defaultSmallModelName=${bkn_default_name}); bkn-backend & ontology-query restarted"
+            ONBOARD_REPORT_BKN_CM="patched (defaultSmallModelName=${bkn_default_name}); bkn-backend restarted"
         fi
     elif [[ -n "${_bkn_current_default}" ]]; then
         onboard_log_info "BKN ConfigMaps unchanged — already patched (defaultSmallModelName=${_bkn_current_default}). No restart needed."

@@ -6,7 +6,7 @@
 """Carry the default small model chosen by onboard across installer upgrades.
 
 onboard.sh writes `server.defaultSmallModelName` / `defaultSmallModelEnabled`
-into the live bkn-backend-cm / ontology-query-cm. Those keys are Chart values
+into the live bkn-backend-cm. Those keys are Chart values
 (`config.server.*`), so a later `helm upgrade` renders the Chart default back.
 Reads the live ConfigMap JSON on stdin and prints Helm values restoring the
 choice, or `{}` when none was made; with --name, only the model name (or
