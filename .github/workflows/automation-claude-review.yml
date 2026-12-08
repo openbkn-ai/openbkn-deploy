@@ -29,7 +29,8 @@ name: Claude Code Review
 # OWNER/MEMBER/COLLABORATOR——评论事件在 base 仓上下文携带 secret 运行，限定关联方
 # 可挡掉 fork 陌生人触发的 pwn-request。
 #
-# 需要对任意 PR 重新评审时，手动触发 workflow_dispatch 并填 PR 编号。
+# 需要对任意 PR 重新评审时，手动触发 workflow_dispatch 并填 PR 编号。来自 fork 的 PR
+# 不论哪种触发都不评审，理由见 review job 的 Checkout PR branch 步骤。
 #
 # pull_request 触发默认全收：本仓几乎每个目录都直接改变安装行为（入口脚本、
 # scripts/、conf/、charts/、images/、release-manifests/、CI 自身），列白名单迟早
@@ -110,7 +111,7 @@ concurrency:
 jobs:
   plan:
     # 逐事件放行：
-    #   - workflow_dispatch：手动，总放行。
+    #   - workflow_dispatch：手动，总放行（fork PR 由 plan 步骤判定后跳过）。
     #   - pull_request：只同仓 PR（fork 拿不到 secret，跳过避免红叉）。
     #   - 评论/行内回复：必须挂在 PR 上、PR 仍 open、评论正文含 `/review` 或
     #     `@claude`、非 bot 自己发的、且发起者为 OWNER/MEMBER/COLLABORATOR，
@@ -185,15 +186,16 @@ jobs:
 
           pr = os.environ["PR_NUMBER"]
           out = subprocess.run(
-              ["gh", "pr", "view", pr, "--json", "files,changedFiles",
-               "--jq", '.changedFiles, (.files[].path)'],
+              ["gh", "pr", "view", pr, "--json", "files,changedFiles,isCrossRepository",
+               "--jq", '.isCrossRepository, .changedFiles, (.files[].path)'],
               capture_output=True, text=True, check=True,
           ).stdout.splitlines()
           # `gh pr view --json files` 一次最多返回 100 个文件。超出部分会被静默丢掉，
           # 那些文件就永远不进评审范围、也永远不被评审——比漏审更糟的是没人知道漏了。
           # 这里把总数单独取出来对账，差额由 verdict 在结论里点明。
-          total = int(out[0].strip())
-          paths = [p for p in out[1:] if p.strip()]
+          cross = out[0].strip() == "true"
+          total = int(out[1].strip())
+          paths = [p for p in out[2:] if p.strip()]
 
           # 按类分流，省的是真活：文档与测试与代码同规格评审时，文档也在被追引用点、
           # 被做触发式深挖，纯属浪费轮次。
@@ -282,13 +284,22 @@ jobs:
           # 文件清单被 gh 的 100 上限截断时不跳过：截掉的那部分里可能正有 deploy 或
           # 权限改动，按「未触及高危面」放过就是拿看不见的东西赌。
           truncated = total > len(paths)
-          skip = (os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
-                  and states and states[-1] == "APPROVED"
-                  and not risky and not truncated)
+          approved_skip = (os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+                           and states and states[-1] == "APPROVED"
+                           and not risky and not truncated)
+          # fork 的 PR 在这里就整轮跳过。review 与 verify 拉代码前也各查一次，但只在
+          # 那里跳过的话，本步仍会贴进度评论、verdict 随后贴「没有产出结论，回复
+          # /review 可再要一轮」——照做只会再空转一次。pull_request 事件已由 job if
+          # 挡掉 fork，这里拦的是评论与手动触发。
+          skip = cross or approved_skip
           # 这个块的 stdout 整个重定向进 $GITHUB_OUTPUT，任何不含 = 的行都会让 runner
           # 以 Invalid format 报错、plan 步骤失败——所以 ::notice:: 不能从这里打，
           # 落成文件由下面的 shell 发出。
-          if skip:
+          if cross:
+              pathlib.Path("skip-notice.txt").write_text(
+                  "PR #%s 来自 fork，不评审：评审 job 带 secret，不拉取 fork 的代码。" % pr,
+                  encoding="utf-8")
+          elif skip:
               pathlib.Path("skip-notice.txt").write_text(
                   "PR #%s 上一轮已放行，且本次改动未触及高危面，跳过自动复评。"
                   "需要复评请回复 /review。" % pr, encoding="utf-8")
@@ -412,10 +423,9 @@ jobs:
           # fork 上的 PR 在这里不 checkout。这个 job 带着 secret 跑，而评论事件是在
           # base 仓的上下文里求值的——本仓是公开仓，仓库成员在陌生人的 PR 下回一句
           # /review，就会把那份代码拉进有 secret 的 runner（pwn-request）。
-          # pull_request 事件由 job if 的 head.repo 判据挡住，而 issue_comment 的
-          # payload 里没有 head repo，只能在这里查。
+          # plan 已经整轮跳过 fork；这里在拉代码前再查一次，不让拉取依赖上游判断。
           if [ "$cross" = "true" ]; then
-            echo "::warning::PR #$PR_NUMBER 来自 fork，评论触发的评审不拉取它的代码，跳过。"
+            echo "::warning::PR #$PR_NUMBER 来自 fork，不拉取它的代码，跳过。"
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -925,7 +935,7 @@ jobs:
             exit 0
           fi
           if [ "$cross" = "true" ]; then
-            echo "::warning::PR #$PR_NUMBER 来自 fork，评论触发的评审不拉取它的代码，跳过。"
+            echo "::warning::PR #$PR_NUMBER 来自 fork，不拉取它的代码，跳过。"
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
