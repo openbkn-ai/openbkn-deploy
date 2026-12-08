@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BASE_VERSION='2.19.4'
+          BASE_VERSION='3.10.1'
           SHORT_SHA="$(git rev-parse --short=7 HEAD)"
           COMMIT_DATE="$(TZ=Asia/Shanghai git show -s --format=%cd --date=format-local:%Y%m%d%H%M%S HEAD)"
           echo "version=${BASE_VERSION}-${COMMIT_DATE}.sha${SHORT_SHA}" >> "$GITHUB_OUTPUT"
