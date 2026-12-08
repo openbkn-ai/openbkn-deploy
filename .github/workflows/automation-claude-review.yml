@@ -88,7 +88,7 @@ concurrency:
 #
 # 三条不变量（改这个文件必须守住）：
 #   - **责任范围不等于可读范围**。清单圈定「为哪些文件出结论」，核查可以读全仓——
-#     改动在 scripts/lib/ 一处、调用方在另一个服务脚本或升级步骤里，只读 diff 看不出来。
+#     改动在 scripts/lib/ 一处、调用方在另一个服务脚本里，只读 diff 看不出来。
 #   - **表态只能有一次，且由 verdict 落**。评审 agent 不给 `gh pr review`，也不给
 #     `Bash(gh api:*)`（全方法通配能 POST /pulls/N/reviews 绕过去）。汇总用确定性
 #     脚本而非再起一个模型：拼接已有结论不需要判断力，也不该有编造空间。
@@ -211,8 +211,6 @@ jobs:
               # 测试有几种写法：shell 的 *_test.sh、Python 的 test_*.py / *_test.py、
               # 安装状态页的 *_test.js、compose.test.yaml；另有各处的 tests/ 目录与
               # scripts/testdata/。
-              # *_integration.py 不在此列：它们是 CI 里真起 Kafka/Redis 跑的备份验证
-              # 脚本，本身就是被测逻辑的一部分，按代码审。
               if (name.startswith("test_") or "_test." in name or ".test." in name
                       or path.startswith(("tests/", "scripts/testdata/"))
                       or "/tests/" in path):
@@ -474,12 +472,15 @@ jobs:
             （全局参数必须写在子模块名之前），`preflight.sh` 做安装前检查；
             scripts/services/ 按模块安装 Kubernetes（kubeadm 或 k3s）、数据服务
             （MariaDB、Redis、Kafka、OpenSearch、MinIO）、入口与社区应用，scripts/lib/
-            是公共 shell 函数与 Python 助手，scripts/upgrades/<版本>/ 是升级步骤，
-            release-manifests/<版本> 钉各版本的 Chart 与镜像，charts/ 与 images/ 是本仓
-            自维护的 Chart 与镜像，conf/ 是安装配置与安装状态页，dev/ 是 macOS kind
-            的开发向安装。目标环境是 Linux 单节点（amd64 与 arm64，在线与离线），并且
-            要能在已装好的存量环境上重跑、升级。商业安装器在私有仓 openbkn-ee/deploy，
-            不在本仓。使用说明见 README.zh.md、BACKUP.zh.md 与 openbkn-deploy/SKILL.md。
+            是公共 shell 函数与 Python 助手；scripts/ 下还有备份恢复工具。
+            scripts/upgrades/<版本>/ 是手工执行的一次性数据迁移工具，不由安装流程调用。
+            release-manifests/<版本>/openbkn.yaml 钉住该版本各组件的 Chart 版本与安装
+            顺序。charts/ 是随仓携带的 Chart（mariadb 带源码，其余是打包件），images/
+            是平台重新构建的 Redis 与 OpenSearch 镜像，conf/ 是配置模板与安装状态页
+            （用户实际配置在 ~/.openbkn-ai/config.yaml），dev/ 是 macOS kind 的开发向
+            安装。目标环境是 Linux 单节点（amd64 与 arm64，在线与离线），并且要能在
+            已装好的存量环境上重跑、升级。商业安装器在私有仓 openbkn-ee/deploy，不在
+            本仓。使用说明见 README.zh.md、BACKUP.zh.md 与 openbkn-deploy/SKILL.md。
 
             ## 范围
 
@@ -493,7 +494,7 @@ jobs:
 
             **责任范围不等于可读范围。** 上面的清单圈定「你要为哪些文件出结论」，
             核查时可以读全仓任意文件——改动在 scripts/lib/ 一处、调用方在另一个服务
-            脚本或 scripts/upgrades/ 的升级步骤里，只读 diff 看不出来。
+            脚本里，只读 diff 看不出来。
 
             ## 轮次预算（先读这一节）
 
@@ -514,10 +515,10 @@ jobs:
                装了一半、旧的已经删了。
             2. **正确性** — shell 的引号与分词、`set -e` 在管道/`$(...)`/`if` 条件里
                不生效、未定义变量、返回码被吞、`kubectl`/`helm` 失败后照常往下走；Python
-               助手的异常与空值；Helm 模板渲染出的 YAML 是否合法、缩进是否对。
+               助手的异常与空值；脚本里拼出的 YAML/JSON 与 `--set` 值是否合法、是否转义。
             3. **环境覆盖** — 改动是否在 kubeadm 与 k3s、amd64 与 arm64、在线与离线、
                全新安装与存量升级各条路径上都成立；离线路径不能偷偷联网拉镜像或包；
-               不要依赖目标机未必装了的工具（PyYAML 已经踩过一次）。
+               不要依赖目标机未必装了的工具或 Python 模块。
             4. **安全** — 密码、token、私钥打进日志或命令行参数、写进 ConfigMap 而不是
                Secret、生成的文件权限过宽；对外暴露的端口与入口是否比改动前更宽。
             5. **一致性** — 同一件事在多处的声明是否一起改了（见下方「跨处契约」）；是否
@@ -527,8 +528,7 @@ jobs:
             这是**优先级**，不是清单。三行改动不需要逐条走一遍——只看这次改动实际
             能触到的那几条。测试只在新增了逻辑时才成立。
 
-            CI 只跑 `bash -n` 与各模块的单测，没有 shellcheck，但也不用人工复查风格：
-            只报会改变行为的问题。
+            不复查代码风格，只报会改变行为的问题。
 
             ## 审到哪里为止
 
@@ -553,15 +553,15 @@ jobs:
 
             这几类改动只读 diff 必然看不出问题，命中时必须走出 diff 核源码：
 
-            - **新增或整体重写的版本清单与 Chart**（release-manifests/<版本>、
-              charts/ 下的 values.yaml 与模板）：`git show <ref>:<上一版本同名文件>` 或
-              取上一个版本的清单逐行比对，确认差异只有本次应有的那几处。整份新文件最容易
-              夹带无关漂移——丢服务、镜像 tag 回退、复活已下线的组件——而这些在 diff 里
-              全是 `+`，读不出来。
+            - **新增的版本清单**（release-manifests/<版本>/openbkn.yaml）：与上一个版本
+              的清单逐行比对，确认差异只有本次应有的那几处。整份新文件最容易夹带无关
+              漂移——漏掉组件、版本号没改齐、安装顺序变了、复活已下线的组件——而这些
+              在 diff 里全是 `+`，读不出来。
             - **参数、环境变量、配置项、Helm 值路径的改名或删除**：定义其语义的地方通常
               不在 diff 里。除了 `git grep` 旧名确认无残留（含 conf/、dev/、测试、
               README 里的命令示例、CI workflow），还要确认存量环境里已经存下的旧值
-              （config.yaml、Secret、已安装 release 的用户 values）升级后仍能读出或有
+              （~/.openbkn-ai/config.yaml、Secret、已安装 release 的用户 values）升级后
+              仍能读出或有
               明确迁移，而不是静默落回默认值。
             - **被删掉的代码**：先问它在维护什么不变量、当初为什么要写。存在性判断、
               「已存在就跳过」的幂等分支、重试与等待、旧版本兼容分支、失败后的回滚，
@@ -569,15 +569,17 @@ jobs:
               而不是「新装路径走不到」——存量环境与旧版本升级上来的集群仍会走到。
             - **跨处契约改动**：同一件事往往在多处各有一份声明，只改一处就是运行时
               不一致——`deploy.sh` 的参数解析与帮助文本、Linux 路径与 dev/ 下 macOS 路径、
-              在线与离线两条安装路径、release-manifests 的版本与 scripts/upgrades 的升级
-              步骤、镜像坐标与 images/ 及 release-*.yml 的构建产物、README 中英两份的
-              命令示例。命中时把各处声明一并 `git grep` 出来核对。
+              在线与离线两条安装路径、镜像 tag 在 scripts/lib/common.sh 与
+              scripts/sync-k8s-images.sh 里的两份、README 中英两份的命令示例。命中时把
+              各处声明一并 `git grep` 出来核对。
             - **密钥与凭据的生成、读取、复用**：分别核首次安装（生成）、重跑与升级
               （必须复用，不能重新生成）、已有值损坏或缺失（应停下报错，不能悄悄换新）
               三条路径。数据库密码一旦换新，已有数据就连不上了。
             - **删除、卸载、清理类操作**（`helm uninstall`、`kubectl delete`、`rm -rf`、
               PVC 与数据目录）：核对象范围是否严格限定（命名空间、label、release 名），
               变量为空时会不会扩大成删整个目录或整个命名空间。
+            - **scripts/upgrades/ 下的数据迁移**：默认的预检是否真的只读、写库前是否先
+              留下回滚依据、中途失败后重跑是否安全，与该目录 README 写的是否一致。
 
             ## 复评（作者推了新提交）
 
@@ -994,7 +996,8 @@ jobs:
               用户 values 与 PVC
             - k3s 与 kubeadm 两种集群、amd64 与 arm64 两种架构、离线环境不能联网
             - 目标机缺少某个工具或 Python 模块、发行版自带的命令版本不同
-            - 用户在 `deploy.sh` 参数或 conf/config.yaml 里留空、写错或沿用旧写法
+            - 用户在 `deploy.sh` 参数或 ~/.openbkn-ai/config.yaml 里留空、写错或沿用
+              旧写法
 
             要驳回这类，得指出代码里真的挡掉了它（存在性判断、幂等分支、前置检查、
             默认值），而不是说这条路径不常见。反过来，README 里写了「要求先装 X」不等于
