@@ -432,18 +432,34 @@ def sandbox_gateway_files(namespace, chart, config, values_file, extra, director
     write(preserved_file, preserved)
     rendered = run(["helm", "template", "sandbox", *chart, "--namespace", namespace,
                     "-f", config, "-f", str(preserved_file), "-f", str(values_file), *extra])
-    if not sandbox_gateway.base_url({"manifest": rendered}):
-        def optional(*command):
-            try:
-                return json.loads(run(list(command)))
-            except ValueError:
-                return {}
 
-        selector = "app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=controller"
+    def optional(*command):
+        try:
+            return json.loads(run(list(command)))
+        except ValueError:
+            return {}
+
+    origin = sandbox_gateway.base_url({"manifest": rendered})
+    selector = "app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=controller"
+    defaults = {}
+    try:
         services = json.loads(run(["kubectl", "get", "services", "--all-namespaces", "-l", selector, "-o", "json"]))
-        defaults = sandbox_gateway.discover(
-            services, optional("kubectl", "get", "nodes", "-o", "json"),
-            optional("kubectl", "get", "pods", "--all-namespaces", "-l", selector, "-o", "json"))
+        nodes = optional("kubectl", "get", "nodes", "-o", "json")
+        pods = optional("kubectl", "get", "pods", "--all-namespaces", "-l", selector, "-o", "json")
+        if origin:
+            # An explicit origin skips discovery, but when it names the ingress
+            # controller Service it still needs the egress rule.
+            defaults = sandbox_gateway.for_origin(origin, services, nodes, pods)
+        else:
+            defaults = sandbox_gateway.discover(services, nodes, pods)
+    except (ValueError, KeyError, TypeError) as error:
+        if not origin:
+            raise
+        # The operator owns any other route; a failed read only warns.
+        print("Sandbox gateway: cannot derive the egress rule for BKN_BASE_URL ({}); configure "
+              "networkPolicy.gateway explicitly on a cluster that enforces NetworkPolicy".format(error),
+              file=sys.stderr)
+    if defaults:
         defaults_file = directory / "sandbox.gateway.json"
         write(defaults_file, defaults)
         files.append(defaults_file)

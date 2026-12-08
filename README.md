@@ -761,8 +761,11 @@ single ingress-nginx controller Service and uses its HTTP Service port, not its
 NodePort. Its selector/target port configure a separate executor gateway egress
 rule. No REST address is derived from the MCP URL and no executor needs cluster
 discovery permissions. Missing or ambiguous controllers stop before rollout.
-For a custom origin, configure `networkPolicy.gateway` or `additionalEgress` as
-needed; discovery is not required when the explicit origin is valid.
+An explicit origin that names that controller Service (`<name>.<namespace>`,
+`.svc`, `.svc.cluster.local` or its cluster IP, on one of its Service ports)
+keeps the origin and still gets the gateway egress rule. For any other origin
+the installer warns and adds no rule: configure `networkPolicy.gateway` or
+`additionalEgress` as needed. An unreadable Service list then only warns too.
 
 The installer runs ingress-nginx with `hostNetwork: true` by default. Such a
 controller answers on node addresses, and the kube-router policy controller
@@ -777,9 +780,8 @@ them discovery keeps the Pod-network rule, and only a hostNetwork controller
 without readable node addresses stops the installation. A saved operator
 override of `networkPolicy.gateway.port` that names a port (for example `http`)
 is kept and then rejected by the Chart together with `ipBlocks`; replace it with
-the controller's numeric container port. To skip discovery, set both
-`controlPlane.env.BKN_BASE_URL` and `networkPolicy.gateway`: an explicit origin
-alone leaves the gateway egress rule disabled.
+the controller's numeric container port. Explicit `networkPolicy.gateway` values
+always override the derived rule.
 
 From 0.2.2 the Sandbox is a Professional add-on built in the openbkn-ee repository, not
 part of the Community release set. The add-on installer (`runtime_profile.py install-addons`)

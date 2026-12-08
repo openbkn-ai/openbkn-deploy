@@ -69,8 +69,9 @@ def base_url(render):
     raise ValueError("Sandbox ConfigMap BKN_BASE_URL is missing from Helm rendering")
 
 
-# Discovery reruns whenever BKN_BASE_URL is empty, and an explicit origin skips
-# it entirely, so a manual fix always needs both settings.
+# Discovery reruns whenever BKN_BASE_URL is empty. An explicit origin skips it,
+# and gets an egress rule only when it names the ingress controller Service, so a
+# manual fix for anything else needs both settings.
 REMEDY = (
     "set controlPlane.env.BKN_BASE_URL and configure networkPolicy.gateway "
     "explicitly (a hostNetwork gateway needs ipBlocks and a numeric port)"
@@ -126,8 +127,8 @@ def _node_ip_blocks(nodes):
     return [{"cidr": str(network)} for network in ordered]
 
 
-def discover(services, nodes=None, pods=None):
-    """Discover one ingress controller using its Service port, selector and target port.
+def _policy(service, port, nodes, pods):
+    """The egress rule for one controller Service port.
 
     A hostNetwork controller answers on node addresses, and NetworkPolicy
     implementations such as the kube-router built into k3s never select
@@ -135,18 +136,6 @@ def discover(services, nodes=None, pods=None):
     numeric port. Without readable Pods the rule assumes Pod networking, as
     before; without readable nodes only a hostNetwork controller fails.
     """
-    candidates = []
-    for service in services.get("items", []):
-        spec = service.get("spec", {})
-        for port in spec.get("ports", []):
-            if port.get("name") != "http" or port.get("protocol", "TCP") != "TCP":
-                continue
-            if not spec.get("selector") or not 1 <= int(port["port"]) <= 65535:
-                continue
-            candidates.append((service, port))
-    if len(candidates) != 1:
-        raise ValueError("Expected one HTTP ingress controller Service; " + REMEDY)
-    service, port = candidates[0]
     metadata, selector = service["metadata"], service["spec"]["selector"]
     target_port = port.get("targetPort", port["port"])
     policy = {
@@ -172,6 +161,25 @@ def discover(services, nodes=None, pods=None):
     if any(pod.get("spec", {}).get("hostNetwork") for pod in controllers):
         policy["port"] = _container_port(controllers, target_port)
         policy["ipBlocks"] = _node_ip_blocks(nodes)
+    return policy
+
+
+def discover(services, nodes=None, pods=None):
+    """Discover one ingress controller using its Service port, selector and target port."""
+    candidates = []
+    for service in services.get("items", []):
+        spec = service.get("spec", {})
+        for port in spec.get("ports", []):
+            if port.get("name") != "http" or port.get("protocol", "TCP") != "TCP":
+                continue
+            if not spec.get("selector") or not 1 <= int(port["port"]) <= 65535:
+                continue
+            candidates.append((service, port))
+    if len(candidates) != 1:
+        raise ValueError("Expected one HTTP ingress controller Service; " + REMEDY)
+    service, port = candidates[0]
+    metadata = service["metadata"]
+    policy = _policy(service, port, nodes, pods)
     return {
         "controlPlane": {
             "gateway": {
@@ -183,6 +191,51 @@ def discover(services, nodes=None, pods=None):
         },
         "networkPolicy": {"gateway": policy},
     }
+
+
+def _service_hosts(service):
+    """Names and cluster IPs that reach a Service from another namespace."""
+    metadata, spec = service["metadata"], service.get("spec", {})
+    name = "{}.{}".format(metadata["name"], metadata["namespace"])
+    hosts = {name, name + ".svc", name + ".svc.cluster.local"}
+    for address in [spec.get("clusterIP")] + list(spec.get("clusterIPs") or []):
+        if address and address != "None":
+            hosts.add(address)
+    return hosts
+
+
+def for_origin(origin, services, nodes=None, pods=None):
+    """Egress rule for an explicit BKN_BASE_URL that names an ingress controller Service.
+
+    An explicit origin skips discovery, so without this the chart keeps
+    networkPolicy.gateway disabled and an enforcing cluster refuses executors.
+    Only the rule is returned: the origin stays the operator's, and the copy
+    under controlPlane.gateway marks the rule as generated for preserve().
+    Any other origin returns {} with a warning, because its route is unknown.
+    """
+    parsed = urlsplit(origin)
+    host = (parsed.hostname or "").rstrip(".").lower()
+    number = parsed.port or (443 if parsed.scheme == "https" else 80)
+    for service in services.get("items", []):
+        spec = service.get("spec", {})
+        if not spec.get("selector") or host not in _service_hosts(service):
+            continue
+        for port in spec.get("ports", []):
+            if port.get("protocol", "TCP") == "TCP" and int(port["port"]) == number:
+                policy = _policy(service, port, nodes, pods)
+                return {
+                    "controlPlane": {"gateway": {"networkPolicy": policy}},
+                    "networkPolicy": {"gateway": policy},
+                }
+    print(
+        "Sandbox gateway: BKN_BASE_URL {} is not an in-cluster ingress controller "
+        "Service; on a cluster that enforces NetworkPolicy, executors reach it only "
+        "if networkPolicy.gateway (or networkPolicy.additionalEgress) allows it".format(
+            "{}://{}:{}".format(parsed.scheme, host, number)
+        ),
+        file=sys.stderr,
+    )
+    return {}
 
 
 def main():
@@ -197,6 +250,13 @@ def main():
             with open(path, encoding="utf-8") as handle:
                 documents.append(json.load(handle))
         json.dump(discover(value, *documents), sys.stdout)
+    elif action == "for-origin":
+        # Origin, then the same optional nodes and Pods files as discover.
+        documents = []
+        for path in sys.argv[3:5]:
+            with open(path, encoding="utf-8") as handle:
+                documents.append(json.load(handle))
+        json.dump(for_origin(sys.argv[2], value, *documents), sys.stdout)
     elif action == "base-url":
         print(base_url(value))
     elif action == "validate":

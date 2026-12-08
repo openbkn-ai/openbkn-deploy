@@ -18,7 +18,7 @@ SERVICES = {"items": [{
 }]}
 
 
-def fake_run(installed=False, base_url=""):
+def fake_run(installed=False, base_url="", services_readable=True):
     calls = []
 
     def run(command, payload=None, timeout=180):
@@ -30,6 +30,8 @@ def fake_run(installed=False, base_url=""):
         if command[:2] == ["helm", "template"]:
             return '  BKN_BASE_URL: "%s"\n' % base_url
         if command[:3] == ["kubectl", "get", "services"]:
+            if not services_readable:
+                raise ValueError("kubectl get failed")
             return json.dumps(SERVICES)
         if command[:3] == ["kubectl", "get", "nodes"] or command[:3] == ["kubectl", "get", "pods"]:
             return "{}"
@@ -55,11 +57,24 @@ class SandboxAddonGatewayTest(unittest.TestCase):
         self.assertTrue(contents[0]["networkPolicy"]["gateway"]["enabled"])
         self.assertEqual(contents[1], {})
 
-    def test_an_explicit_origin_is_kept_and_nothing_is_discovered(self):
-        names, contents, calls = self.files(installed=True, base_url="http://operator:80")
+    def test_an_explicit_origin_is_kept_and_no_rule_is_guessed(self):
+        names, contents, _ = self.files(installed=True, base_url="http://operator:80")
         self.assertEqual(names, ["sandbox.preserved.json"])
         self.assertEqual(contents[0]["controlPlane"]["env"]["BKN_BASE_URL"], "http://operator:80")
-        self.assertFalse(any(call[:3] == ["kubectl", "get", "services"] for call in calls))
+
+    def test_an_explicit_ingress_origin_still_gets_the_egress_rule(self):
+        # foundry#3368: an explicit origin skipped discovery and left the rule disabled.
+        names, contents, _ = self.files(base_url="http://edge.gateway.svc:80")
+        self.assertEqual(names, ["sandbox.gateway.json", "sandbox.preserved.json"])
+        gateway = contents[0]
+        self.assertTrue(gateway["networkPolicy"]["gateway"]["enabled"])
+        self.assertEqual(gateway["networkPolicy"]["gateway"]["namespace"], "gateway")
+        self.assertNotIn("baseURL", gateway["controlPlane"]["gateway"])
+
+    def test_an_unreadable_service_list_does_not_stop_an_explicit_origin(self):
+        with patch("sys.stderr"):
+            names, _, _ = self.files(base_url="http://edge.gateway.svc:80", services_readable=False)
+        self.assertEqual(names, ["sandbox.preserved.json"])
 
 
 if __name__ == "__main__":

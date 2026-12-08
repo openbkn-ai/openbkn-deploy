@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 import builtins
 
-from sandbox_gateway import base_url, discover, preserve
+from sandbox_gateway import base_url, discover, for_origin, preserve
 
 
 class SandboxGatewayTests(unittest.TestCase):
@@ -58,6 +58,49 @@ class SandboxGatewayTests(unittest.TestCase):
             return original(name, *args, **kwargs)
         with patch('builtins.__import__', side_effect=no_yaml):
             self.assertEqual(base_url({'manifest': '  BKN_BASE_URL: "http://gateway:8080"\n'}), 'http://gateway:8080')
+
+    def test_explicit_ingress_origin_gets_only_the_egress_rule(self):
+        service = self.service()
+        service["spec"]["clusterIP"] = "10.43.0.20"
+        services = {"items": [service]}
+        for origin in (
+            "http://edge.gateway.svc:8080",
+            "http://edge.gateway:8080",
+            "http://EDGE.gateway.svc.cluster.local.:8080",
+            "http://10.43.0.20:8080",
+        ):
+            values = for_origin(origin, services, pods={"items": []})
+            self.assertEqual(values["networkPolicy"]["gateway"]["namespace"], "gateway", origin)
+            self.assertEqual(values["networkPolicy"]["gateway"]["port"], "web", origin)
+            self.assertEqual(values["controlPlane"], {"gateway": {"networkPolicy": values["networkPolicy"]["gateway"]}})
+
+    def test_other_explicit_origins_get_no_rule(self):
+        services = {"items": [self.service()]}
+        for origin in (
+            "http://edge.gateway.svc",  # port 80, the Service listens on 8080
+            "https://edge.gateway.svc",
+            "http://edge.other.svc:8080",
+            "https://bkn.example.com",
+        ):
+            with patch("sys.stderr"):
+                self.assertEqual(for_origin(origin, services), {}, origin)
+
+    def test_explicit_origin_on_a_host_network_controller_lists_nodes(self):
+        services = {"items": [self.service()]}
+        values = for_origin("http://edge.gateway.svc:8080", services, self.nodes([("InternalIP", "192.0.2.10")]),
+                            {"items": [self.pod()]})
+        self.assertEqual(values["networkPolicy"]["gateway"]["port"], 80)
+        self.assertEqual(values["networkPolicy"]["gateway"]["ipBlocks"], [{"cidr": "192.0.2.10/32"}])
+
+    def test_derived_rule_is_rederived_but_operator_changes_are_kept(self):
+        import json
+
+        values = json.loads(json.dumps(for_origin("http://edge.gateway.svc:8080", {"items": [self.service()]},
+                                                  pods={"items": []})))
+        values["controlPlane"]["env"] = {"BKN_BASE_URL": "http://edge.gateway.svc:8080"}
+        self.assertEqual(preserve(values), {"controlPlane": {"env": {"BKN_BASE_URL": "http://edge.gateway.svc:8080"}}})
+        values["networkPolicy"]["gateway"]["port"] = 8443
+        self.assertEqual(preserve(values)["networkPolicy"], {"gateway": {"port": 8443}})
 
     def pod(self, host_network=True, phase="Running", namespace="gateway", app="edge"):
         return {
