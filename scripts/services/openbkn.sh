@@ -1064,17 +1064,31 @@ _openbkn_helm_upgrade_release() {
             log_error "Cannot render Sandbox gateway configuration"
             return 1
         fi
-        if [[ ! -s "${gateway_dir}/base-url" ]] || [[ -z "$(cat "${gateway_dir}/base-url")" ]]; then
-            # Discovery runs at installation time, never inside an executor Pod.
-            # Controller Pods show whether it uses hostNetwork; then the egress
-            # rule needs node addresses, because Pod selectors never match it.
-            # Both reads are optional: the helper reports what it could not read
-            # and fails only when a hostNetwork controller needs node addresses.
-            local gateway_labels=app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=controller
-            kubectl get nodes -o json >"${gateway_dir}/nodes.json" 2>/dev/null ||
-                printf '{}\n' >"${gateway_dir}/nodes.json"
-            kubectl get pods --all-namespaces -l "${gateway_labels}" -o json >"${gateway_dir}/pods.json" 2>/dev/null ||
-                printf '{}\n' >"${gateway_dir}/pods.json"
+        # Discovery runs at installation time, never inside an executor Pod.
+        # Controller Pods show whether it uses hostNetwork; then the egress
+        # rule needs node addresses, because Pod selectors never match it.
+        # Both reads are optional: the helper reports what it could not read
+        # and fails only when a hostNetwork controller needs node addresses.
+        local gateway_labels=app.kubernetes.io/name=ingress-nginx,app.kubernetes.io/component=controller
+        kubectl get nodes -o json >"${gateway_dir}/nodes.json" 2>/dev/null ||
+            printf '{}\n' >"${gateway_dir}/nodes.json"
+        kubectl get pods --all-namespaces -l "${gateway_labels}" -o json >"${gateway_dir}/pods.json" 2>/dev/null ||
+            printf '{}\n' >"${gateway_dir}/pods.json"
+        if [[ -s "${gateway_dir}/base-url" ]] && [[ -n "$(cat "${gateway_dir}/base-url")" ]]; then
+            # An explicit origin skips discovery, but when it names the ingress
+            # controller Service it still needs the egress rule. Any other
+            # origin, or a failed read, only warns: the operator owns its route.
+            if kubectl get services --all-namespaces -l "${gateway_labels}" \
+                -o json >"${gateway_dir}/services.json" &&
+                python3 "${gateway_helper}" for-origin "$(cat "${gateway_dir}/base-url")" \
+                    "${gateway_dir}/nodes.json" "${gateway_dir}/pods.json" \
+                    <"${gateway_dir}/services.json" >"${gateway_dir}/defaults.json"; then
+                # A default only: preserved and current operator values still win.
+                helm_args=("${helm_args[@]:0:4}" -f "${gateway_dir}/defaults.json" "${helm_args[@]:4}")
+            else
+                log_warn "Cannot derive the Sandbox gateway egress rule for BKN_BASE_URL; configure networkPolicy.gateway explicitly on a cluster that enforces NetworkPolicy"
+            fi
+        else
             if ! kubectl get services --all-namespaces -l "${gateway_labels}" \
                 -o json >"${gateway_dir}/services.json" ||
                 ! python3 "${gateway_helper}" discover "${gateway_dir}/nodes.json" "${gateway_dir}/pods.json" \

@@ -8,6 +8,7 @@ test_dir="$(mktemp -d)"
 trap 'rm -rf "${test_dir}"' EXIT
 log_info() { :; }
 log_error() { :; }
+log_warn() { :; }
 _openbkn_drop_literal_env_now_from_secret() { :; }
 _openbkn_adopt_unowned_resources() { return 1; }
 installed=false
@@ -85,11 +86,44 @@ _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" 2>/dev/null
 assert_pod_network_rule
 nodes="${saved_nodes}"
 pods='{"items":[]}'
-# An explicit current or saved override needs no cluster-wide Service discovery.
-rm "${test_dir}/discovery-calls"
+# An explicit origin that names the ingress controller Service still gets the
+# egress rule (foundry#3368), and the origin itself stays the operator's.
+services='{"items":[{"kind":"Service","metadata":{"name":"ingress-nginx-controller","namespace":"ingress-nginx"},"spec":{"selector":{"app":"edge"},"clusterIP":"10.43.0.20","ports":[{"name":"http","port":80,"targetPort":"http"}]}}]}'
+for origin in http://ingress-nginx-controller.ingress-nginx.svc:80 http://ingress-nginx-controller.ingress-nginx.svc.cluster.local http://10.43.0.20; do
+    _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" --set "controlPlane.env.BKN_BASE_URL=${origin}"
+    python3 - "${test_dir}/render.json" "${origin}" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert 'BKN_BASE_URL: "%s"' % sys.argv[2] in r['manifest']
+p = r['config']['networkPolicy']['gateway']
+assert p['enabled'] and p['namespace'] == 'ingress-nginx' and p['podSelector'] == {'app': 'edge'} and p['port'] == 'http', p
+assert 'baseURL' not in r['config']['controlPlane']['gateway']
+policy = r['manifest'].split('name: sandbox-executor-egress', 1)[1].split('\n---', 1)[0]
+assert 'kubernetes.io/metadata.name: "ingress-nginx"' in policy, policy
+PY
+done
+# Operator gateway values still win over the derived rule.
+_openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" \
+    --set controlPlane.env.BKN_BASE_URL=http://ingress-nginx-controller.ingress-nginx.svc:80 --set networkPolicy.gateway.port=8443
+python3 - "${test_dir}/render.json" <<'PY'
+import json, sys
+assert 'port: 8443' in json.load(open(sys.argv[1]))['manifest']
+PY
+# Any other explicit origin, or an unreadable Service list, adds no rule and
+# does not stop installation: the operator owns that route.
+_openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" --set controlPlane.env.BKN_BASE_URL=http://explicit:80 2>"${test_dir}/stderr"
+grep -q 'networkPolicy.gateway' "${test_dir}/stderr"
+assert_no_gateway_rule() {
+    python3 - "${test_dir}/render.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert 'gateway' not in r['config'].get('networkPolicy', {}), r['config']
+PY
+}
+assert_no_gateway_rule
 services=unavailable
 _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" --set controlPlane.env.BKN_BASE_URL=http://explicit:80
-[[ ! -f "${test_dir}/discovery-calls" ]]
+assert_no_gateway_rule
 installed=true
 old_values='{"controlPlane":{"env":{"BKN_BASE_URL":"http://saved:80"}}}'
 _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}"
@@ -102,7 +136,7 @@ python3 - "${test_dir}/render.json" <<'PY'
 import json, sys
 assert 'BKN_BASE_URL: "http://current:80"' in json.load(open(sys.argv[1]))['manifest']
 PY
-[[ ! -f "${test_dir}/discovery-calls" ]]
+assert_no_gateway_rule
 # A rendered system fallback is lower priority than the explicit origin.
 _openbkn_helm_upgrade_release sandbox openbkn "${args[@]}" --set controlPlane.gateway.baseURL=http://discovered:80
 python3 - "${test_dir}/render.json" <<'PY'
@@ -116,7 +150,7 @@ python3 - "${test_dir}/render.json" <<'PYTEST'
 import json, sys
 assert 'BKN_BASE_URL: "http://values-file:80"' in json.load(open(sys.argv[1]))['manifest']
 PYTEST
-[[ ! -f "${test_dir}/discovery-calls" ]]
+assert_no_gateway_rule
 # No gateway, multiple gateways and discovery failure must stop before upgrade;
 # the default MCP URL must never silently become the REST base.
 old_values='{}'
@@ -132,7 +166,7 @@ for bad_url in 'http://gateway/api/agent-retrieval/v1/mcp/' 'http://user:passwor
         exit 1
     fi
 done
-[[ "$(wc -l <"${test_dir}/upgrades")" -eq 9 ]]
+[[ "$(wc -l <"${test_dir}/upgrades")" -eq 14 ]]
 # Both charts render separate REST and MCP rules; a REST gateway never changes
 # the namespace selected for a cross-namespace MCP Service.
 for chart_name in sandbox sandbox_standalone; do
