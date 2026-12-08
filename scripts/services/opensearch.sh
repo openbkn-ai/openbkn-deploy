@@ -125,9 +125,8 @@ set_opensearch_memory() {
     log_info "OpenSearch memory updated: heap=${1}, request=${OPENSEARCH_MEMORY_REQUEST}, JVM=${OPENSEARCH_JAVA_OPTS}, limit unset."
 }
 
-# Upgrade only the stock OpenSearch 2.19.4 image installed before the platform
-# image became the default. Other image tags are intentionally left alone: they
-# may be user-pinned builds and must not be overwritten by a regular install.
+# Upgrade the bundled 2.19.4 image and the original upstream image. Preserve
+# explicitly configured images and other releases managed by the operator.
 _opensearch_upgrade_legacy_image() {
     if [[ -n "${OPENSEARCH_IMAGE}" ]]; then
         log_info "OpenSearch uses an explicit OPENSEARCH_IMAGE; skipping automatic image upgrade."
@@ -136,14 +135,26 @@ _opensearch_upgrade_legacy_image() {
 
     local statefulset_name="${OPENSEARCH_CLUSTER_NAME}-${OPENSEARCH_NODE_GROUP}"
     local current_image
-    current_image="$(kubectl get statefulset "${statefulset_name}" -n "${OPENSEARCH_NAMESPACE}" \
-        -o jsonpath='{.spec.template.spec.containers[?(@.name=="opensearch")].image}' 2>/dev/null || true)"
-    local current_tag="${current_image##*:}"
-    if [[ -z "${current_image}" || "${current_tag}" == "${current_image}" ]]; then
-        log_warn "Could not determine the image for existing OpenSearch release; skipping automatic image upgrade."
+    if ! current_image="$(kubectl get statefulset "${statefulset_name}" -n "${OPENSEARCH_NAMESPACE}" \
+        -o jsonpath='{.spec.template.spec.containers[?(@.name=="opensearch")].image}')" || [[ -z "${current_image}" ]]; then
+        log_error "Could not determine the OpenSearch image in StatefulSet ${OPENSEARCH_NAMESPACE}/${statefulset_name}."
+        return 1
+    fi
+    if [[ "${current_image}" == *@* || "${current_image##*/}" != *:* ]]; then
+        log_info "OpenSearch image ${current_image} has no standalone tag; skipping automatic image upgrade."
         return 0
     fi
-    if [[ "${current_tag}" != "2.19.4" ]]; then
+    local current_tag="${current_image##*:}"
+    local image_registry managed_image_repo current_repo
+    image_registry="$(resolve_openbkn_image_registry "${OPENSEARCH_IMAGE_REGISTRY:-}")"
+    managed_image_repo="${image_registry}/${OPENSEARCH_IMAGE_REPOSITORY:-opensearch}"
+    current_repo="${current_image%:*}"
+    if [[ "${current_repo}" == "${managed_image_repo}" && "${current_tag}" == "${OPENSEARCH_IMAGE_TAG}" ]]; then
+        kubectl rollout status statefulset "${statefulset_name}" -n "${OPENSEARCH_NAMESPACE}" --timeout=900s
+        return $?
+    fi
+    if ! { [[ "${current_repo}" == "${managed_image_repo}" && ( "${current_tag}" == 2.19.4 || "${current_tag}" == 2.19.4-* ) ]] ||
+           [[ "${current_repo}" == */opensearchproject/opensearch && "${current_tag}" == 2.19.4 ]]; }; then
         log_info "OpenSearch is already installed with image ${current_image}; skipping automatic image upgrade."
         return 0
     fi
@@ -183,14 +194,11 @@ _opensearch_upgrade_legacy_image() {
         --wait --timeout=900s
     )
 
-    if [[ "${OPENSEARCH_HELM_ATOMIC}" == "true" ]]; then
-        helm_args+=(--atomic)
-    fi
     if [[ "${use_local_chart}" != "true" ]]; then
         helm_args+=(--version "${OPENSEARCH_CHART_VERSION}")
     fi
     if ! helm "${helm_args[@]}"; then
-        log_error "OpenSearch image upgrade failed; the existing image remains in use."
+        log_error "OpenSearch image upgrade failed; inspect the Helm release and Pod before recovery."
         return 1
     fi
 
@@ -263,6 +271,7 @@ install_opensearch() {
     local fresh_install="true"
 
     if is_helm_installed "${OPENSEARCH_RELEASE_NAME}" "${OPENSEARCH_NAMESPACE}"; then
+        _opensearch_upgrade_legacy_image || return 1
         local limit_status
         if bkn_helm_release_has_resource_limits "${OPENSEARCH_RELEASE_NAME}" "${OPENSEARCH_NAMESPACE}"; then
             log_info "OpenSearch has resource limits. Reconciling limits while retaining its existing memory request and JVM settings."
@@ -293,6 +302,27 @@ install_opensearch() {
             fi
         fi
         fresh_install="false"
+        # Resource-limit reconciliation must retain an operator-managed image.
+        if [[ -z "${OPENSEARCH_IMAGE}" ]]; then
+            OPENSEARCH_IMAGE="$(kubectl get statefulset "${OPENSEARCH_CLUSTER_NAME}-${OPENSEARCH_NODE_GROUP}" \
+                -n "${OPENSEARCH_NAMESPACE}" \
+                -o jsonpath='{.spec.template.spec.containers[?(@.name=="opensearch")].image}')" || return 1
+            if [[ -z "${OPENSEARCH_IMAGE}" ]]; then
+                log_error "Could not determine the existing OpenSearch image."
+                return 1
+            fi
+        fi
+    else
+        local existing_statefulset
+        if ! existing_statefulset="$(kubectl get statefulset "${OPENSEARCH_CLUSTER_NAME}-${OPENSEARCH_NODE_GROUP}" \
+            -n "${OPENSEARCH_NAMESPACE}" --ignore-not-found -o name)"; then
+            log_error "Could not check for an existing OpenSearch StatefulSet; stopping installation."
+            return 1
+        fi
+        if [[ -n "${existing_statefulset}" ]]; then
+            log_error "OpenSearch StatefulSet exists but its Helm release is not deployed; inspect the release before retrying."
+            return 1
+        fi
     fi
 
     # OpenSearch password handling
@@ -323,7 +353,7 @@ install_opensearch() {
     _opensearch_resolve_image_defaults
 
     local persistence_enabled="${OPENSEARCH_PERSISTENCE_ENABLED}"
-    if [[ "${persistence_enabled}" == "true" ]]; then
+    if [[ "${fresh_install}" == "true" && "${persistence_enabled}" == "true" ]]; then
         if [[ -z "$(kubectl get storageclass --no-headers 2>/dev/null)" ]]; then
             log_warn "No StorageClass found. OpenSearch PVC will stay Pending."
             if [[ "${AUTO_INSTALL_LOCALPV}" == "true" ]]; then
@@ -407,20 +437,15 @@ EOF
         python3 -c 'import json,sys; v=json.loads(sys.argv[1]); old=v.get("config",{}).get("opensearch.yml"); p=sys.argv[2]; text=old if isinstance(old,str) and old.strip() else open(p).read(); open(p,"w").write(text)' "${existing_values}" "${tmp_os_yml}"
     fi
 
-    local -a helm_args
-    helm_args=(
-        upgrade --install "${OPENSEARCH_RELEASE_NAME}" "${chart_ref}"
+    local -a helm_args=(upgrade)
+    [[ "${fresh_install}" == "true" ]] && helm_args+=(--install)
+    helm_args+=(
+        "${OPENSEARCH_RELEASE_NAME}" "${chart_ref}"
         --namespace "${OPENSEARCH_NAMESPACE}"
         --set image.repository="${os_image_repo}"
         --set image.tag="${os_image_tag}"
         --set-file config.opensearch\\.yml="${tmp_os_yml}"
-        --set persistence.image="${init_image_repo}"
-        --set persistence.imageTag="${init_image_tag}"
         --set opensearchJavaOpts="${OPENSEARCH_JAVA_OPTS}"
-        --set clusterName="${OPENSEARCH_CLUSTER_NAME}"
-        --set nodeGroup="${OPENSEARCH_NODE_GROUP}"
-        --set singleNode="${OPENSEARCH_SINGLE_NODE}"
-        --set replicas=1
         --set sysctlInit.enabled="${OPENSEARCH_SYSCTL_INIT_ENABLED}"
         --set sysctlInit.image="${init_image_repo}"
         --set sysctlInit.imageTag="${init_image_tag}"
@@ -443,16 +468,24 @@ EOF
         helm_args+=(--version "${OPENSEARCH_CHART_VERSION}")
     fi
 
-    if [[ "${persistence_enabled}" == "true" ]]; then
+    # Reconciliation already starts with the release's effective Helm values.
+    # Use installer storage and topology defaults only for a fresh release.
+    if [[ "${fresh_install}" == "true" ]]; then
         helm_args+=(
-            --set persistence.enabled=true
-            --set persistence.size="${OPENSEARCH_STORAGE_SIZE}"
+            --set clusterName="${OPENSEARCH_CLUSTER_NAME}"
+            --set nodeGroup="${OPENSEARCH_NODE_GROUP}"
+            --set singleNode="${OPENSEARCH_SINGLE_NODE}"
+            --set replicas=1
+            --set persistence.image="${init_image_repo}"
+            --set persistence.imageTag="${init_image_tag}"
+            --set persistence.enabled="${persistence_enabled}"
         )
-        if [[ -n "${OPENSEARCH_STORAGE_CLASS}" ]]; then
-            helm_args+=(--set persistence.storageClass="${OPENSEARCH_STORAGE_CLASS}")
+        if [[ "${persistence_enabled}" == "true" ]]; then
+            helm_args+=(--set persistence.size="${OPENSEARCH_STORAGE_SIZE}")
+            if [[ -n "${OPENSEARCH_STORAGE_CLASS}" ]]; then
+                helm_args+=(--set persistence.storageClass="${OPENSEARCH_STORAGE_CLASS}")
+            fi
         fi
-    else
-        helm_args+=(--set persistence.enabled=false)
     fi
 
     if [[ -n "${OPENSEARCH_MEMORY_REQUEST}" ]]; then
@@ -489,10 +522,9 @@ EOF
     fi
     # After the snapshot merge, which may rewrite opensearch.yml from the release.
     _opensearch_ensure_shard_limit "${tmp_os_yml}"
-    bkn_helm_uninstall_if_not_deployed "${OPENSEARCH_RELEASE_NAME}" "${OPENSEARCH_NAMESPACE}"
-
     local helm_ec=0
     if [[ "${fresh_install}" == "true" ]]; then
+        bkn_helm_uninstall_if_not_deployed "${OPENSEARCH_RELEASE_NAME}" "${OPENSEARCH_NAMESPACE}"
         helm "${helm_args[@]}" || helm_ec=$?
     else
         bkn_helm_upgrade_without_resource_limits "${OPENSEARCH_RELEASE_NAME}" "${OPENSEARCH_NAMESPACE}" "${helm_args[@]}" || helm_ec=$?

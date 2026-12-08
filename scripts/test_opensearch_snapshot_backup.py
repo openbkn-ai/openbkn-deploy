@@ -153,6 +153,9 @@ if [[ "$MODE" == existing ]]; then enable_opensearch_snapshots; else install_ope
         original = {'config': {'opensearch.yml': 'cluster.name: original\nplugins.security.disabled: false\n'},
                     'image': {'repository': 'custom/opensearch', 'tag': '2.19.4'},
                     'opensearchJavaOpts': '-Xms1g -Xmx1g',
+                    'persistence': {'enabled': True, 'size': '200Gi', 'storageClass': 'existing-class',
+                                    'image': 'custom/busybox', 'imageTag': '1.36.1'},
+                    'replicas': 3, 'singleNode': False,
                     'resources': {'requests': {'memory': '2Gi'}},
                     'extraVolumes': [{'name': 'certs', 'secret': {'secretName': 'certs'}}],
                     'extraVolumeMounts': [{'name': 'certs', 'mountPath': '/certs'}],
@@ -194,7 +197,11 @@ MODE="$2"; FIXTURE="$3"; OUTPUT="$4"; LIMIT_STATUS="$5"; OPENSEARCH_SNAPSHOT_ENA
 log_info() { :; }; log_warn() { :; }; log_error() { echo "$*" >&2; }
 is_helm_installed() { return 0; }
 bkn_helm_release_has_resource_limits() { return "$LIMIT_STATUS"; }
-kubectl() { :; }
+kubectl() {
+    if [[ "$1" == get && "$2" == statefulset ]]; then
+        printf '%s' 'custom/opensearch:2.19.4'
+    fi
+}
 config_yaml_dep_field() { echo test-password; }
 bkn_helm_uninstall_if_not_deployed() { :; }
 OPENSEARCH_PERSISTENCE_ENABLED=false
@@ -235,6 +242,15 @@ install_opensearch
                     if not updates:
                         continue
                     actual = calls[0]['values']
+                    if not limit_status:
+                        self.assertIn('image.repository=custom/opensearch', calls[0]['args'])
+                        self.assertIn('image.tag=2.19.4', calls[0]['args'])
+                        self.assertNotIn('--install', calls[0]['args'])
+                        for key in ('persistence', 'replicas', 'singleNode'):
+                            self.assertEqual(actual[key], original[key])
+                        for arg in calls[0]['args']:
+                            self.assertFalse(arg.startswith(('persistence.', 'replicas=', 'singleNode=',
+                                                             'clusterName=', 'nodeGroup=')), arg)
                     self.assertIn('path.repo: ["/usr/share/opensearch/snapshots"]', actual['config']['opensearch.yml'])
                     self.assertIn('plugins.security.disabled: false', actual['config']['opensearch.yml'])
                     for key in ('extraVolumes', 'extraVolumeMounts', 'extraInitContainers'):

@@ -108,7 +108,7 @@ OPENSEARCH_MEMORY_REQUEST=4Gi
 OPENSEARCH_JAVA_OPTS='-Xms2g -Xmx2g -XX:MaxDirectMemorySize=512m'
 bkn_helm_release_has_resource_limits() { return 0; }
 install_opensearch
-[[ "${UPGRADE_CALL}" == *'upgrade --install opensearch '* ]] || fail "existing release with limits should be reconciled"
+[[ "${UPGRADE_CALL}" == *'upgrade opensearch '* ]] || fail "existing release with limits should be reconciled without installing"
 [[ "${UPGRADE_CALL}" == *'opensearchJavaOpts=-Xms1g -Xmx1g -XX:MaxDirectMemorySize=256m'* ]] || fail "upgrade should keep the release's JVM settings"
 [[ "${UPGRADE_CALL}" == *'resources.requests.memory=2Gi'* ]] || fail "upgrade should keep the release's request"
 [[ "${UPGRADE_CALL}" == *'--wait --timeout=900s'* ]] || fail "limit reconciliation should wait for Helm readiness"

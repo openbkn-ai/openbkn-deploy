@@ -87,7 +87,7 @@ KAFKA_IMAGES=(
 
 # Required images for OpenSearch
 OPENSEARCH_IMAGES=(
-    "openbkn-ai/opensearch:2.19.4-main.20260818163046.shaaeb5d56"
+    "openbkn-ai/opensearch:3.10.1-20261208151029.sha4f6be45"
     "openbkn-ai/busybox:1.36.1"
 )
 
