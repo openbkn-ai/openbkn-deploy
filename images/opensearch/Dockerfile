@@ -12,14 +12,14 @@
 # that path wraps the plugin install into the main container command, so every
 # pod start re-downloads the plugin and one network hiccup keeps OpenSearch
 # down (`set -euo pipefail`). Offline installs cannot use it at all.
-FROM opensearchproject/opensearch:2.19.4
+FROM opensearchproject/opensearch:3.10.1
 
-# The plugin descriptor pins opensearch.version=2.19.4 and OpenSearch refuses
+# The plugin descriptor pins opensearch.version=3.10.1 and OpenSearch refuses
 # to load a plugin whose version does not match the node exactly. Bump this
 # and the base image tag together.
-ARG IK_VERSION=2.19.4
-ARG IK_SHA256=9f7a9af933698836dad2cdea6647313d38d73b9bf63a2dc58746681bca882877
-ARG IK_URL=https://release.infinilabs.com/analysis-ik/stable/opensearch-analysis-ik-${IK_VERSION}.zip
+ARG IK_VERSION=3.10.1
+ARG IK_SHA256=586b492b3948834b2192a33173ec8fda1930cce5e90a4a562562e5e4b90f723c
+ARG IK_URL=https://get.infini.cloud/opensearch/analysis-ik/${IK_VERSION}
 
 USER root
 RUN set -eux; \
