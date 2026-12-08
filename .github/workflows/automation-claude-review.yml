@@ -386,12 +386,11 @@ jobs:
         with:
           # pull_request 事件下 checkout 会自动落到 PR 的 merge ref；其它事件
           # （手动触发、评论、行内回复）只会拿到默认分支，需要下一步显式切到
-          # PR 分支，因此这里放开深度以便 gh pr checkout 能建立分支。
+          # PR 的提交，因此这里放开深度保留完整历史。
           # 快照类文件要 `git show` 取前一版比对，也需要历史。
           fetch-depth: 0
 
-      # PR 可能在本轮跑到一半时被合并，分支随即删除，gh pr checkout 会以
-      # `couldn't find remote ref` 硬失败。此时该跳过而不是留个红叉——PR 都合了，
+      # PR 可能在本轮跑到一半时被合并或关闭。此时该跳过而不是留个红叉——PR 都合了，
       # 评审结论已无处可用。exit 0 之后必须把后续步骤一起 gate 掉，否则会拿默认
       # 分支的工作树当 PR 内容评审。
       - name: Checkout PR branch (non-PR events)
@@ -401,14 +400,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          state=$(gh pr view "$PR_NUMBER" --json state --jq .state)
+          meta=$(gh pr view "$PR_NUMBER" --json state,isCrossRepository,headRefOid)
+          state=$(jq -r .state <<<"$meta")
+          cross=$(jq -r .isCrossRepository <<<"$meta")
+          head_sha=$(jq -r .headRefOid <<<"$meta")
           if [ "$state" != "OPEN" ]; then
             echo "::warning::PR #$PR_NUMBER 已是 $state（本轮跑到一半被合并或关闭），跳过。"
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh pr checkout "$PR_NUMBER"
-          echo "已切到 PR #$PR_NUMBER: $(git rev-parse --abbrev-ref HEAD) @ $(git rev-parse --short HEAD)"
+          # fork 上的 PR 在这里不 checkout。这个 job 带着 secret 跑，而评论事件是在
+          # base 仓的上下文里求值的——本仓是公开仓，仓库成员在陌生人的 PR 下回一句
+          # /review，就会把那份代码拉进有 secret 的 runner（pwn-request）。
+          # pull_request 事件由 job if 的 head.repo 判据挡住，而 issue_comment 的
+          # payload 里没有 head repo，只能在这里查。
+          if [ "$cross" = "true" ]; then
+            echo "::warning::PR #$PR_NUMBER 来自 fork，评论触发的评审不拉取它的代码，跳过。"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 取上面那次 API 调用读到的不可变 SHA，而不是「此刻的分支头」：两者之间作者
+          # 可以再推一个提交，结论就会挂在一个没人查过的提交上。不加 --depth：浅取会把
+          # 历史截断在这一个提交上，`git show` 取前一版比对就做不了。fork 已在上面
+          # 跳过，此处的提交必然在本仓，从 origin 取即可。
+          git fetch --no-tags origin "$head_sha"
+          git checkout --detach "$head_sha"
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$head_sha" ]; then
+            echo "::error::Checked out commit ($actual) does not match expected PR head SHA ($head_sha)."
+            exit 1
+          fi
+          echo "已切到 PR #$PR_NUMBER 的固定提交: $(git rev-parse --short HEAD)"
 
       - name: Prepare findings dir
         run: mkdir -p findings
@@ -884,10 +906,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      # PR 可能在本轮跑到一半时被合并，分支随即删除，gh pr checkout 会以
-      # `couldn't find remote ref` 硬失败。此时该跳过而不是留个红叉——PR 都合了，
-      # 评审结论已无处可用。exit 0 之后必须把后续步骤一起 gate 掉，否则会拿默认
-      # 分支的工作树当 PR 内容评审。
+      # 合并或关闭后跳过、fork 不拉代码、固定到 API 读到的提交，理由都同 review job
+      # 的同名步骤。
       - name: Checkout PR branch (non-PR events)
         id: prbranch
         if: github.event_name != 'pull_request'
@@ -895,13 +915,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          state=$(gh pr view "$PR_NUMBER" --json state --jq .state)
+          meta=$(gh pr view "$PR_NUMBER" --json state,isCrossRepository,headRefOid)
+          state=$(jq -r .state <<<"$meta")
+          cross=$(jq -r .isCrossRepository <<<"$meta")
+          head_sha=$(jq -r .headRefOid <<<"$meta")
           if [ "$state" != "OPEN" ]; then
             echo "::warning::PR #$PR_NUMBER 已是 $state（本轮跑到一半被合并或关闭），跳过。"
             echo "skip=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          gh pr checkout "$PR_NUMBER"
+          if [ "$cross" = "true" ]; then
+            echo "::warning::PR #$PR_NUMBER 来自 fork，评论触发的评审不拉取它的代码，跳过。"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "$head_sha"
+          git checkout --detach "$head_sha"
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$head_sha" ]; then
+            echo "::error::Checked out commit ($actual) does not match expected PR head SHA ($head_sha)."
+            exit 1
+          fi
 
       # 一片产出都没有时一个 artifact 都不存在。download-artifact 在这种情况下是否
       # 静默通过没有保证，硬失败会把 verify 和 verdict 一起带走——那正是要消掉的
