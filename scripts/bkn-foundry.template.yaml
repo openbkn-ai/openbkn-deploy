@@ -17,6 +17,9 @@ releases:
   bkn-safe:
     chart: bkn-safe
     version: main
+  oss-gateway-backend:
+    chart: oss-gateway-backend
+    version: main
   mf-model-manager:
     chart: mf-model-manager
     version: main
@@ -32,14 +35,14 @@ releases:
   agent-observability:
     chart: agent-observability
     version: main
+  otelcol-contrib:
+    chart: otelcol-contrib
+    version: main
   vega-backend:
     chart: vega-backend
     version: main
   bkn-backend:
     chart: bkn-backend
-    version: main
-  oss-gateway-backend:
-    chart: oss-gateway-backend
     version: main
   agent-retrieval:
     chart: agent-retrieval
@@ -47,14 +50,9 @@ releases:
   bkn-agent:
     chart: bkn-agent
     version: main
-  otelcol-contrib:
-    chart: otelcol-contrib
+  bkn-sample-studio:
+    chart: bkn-sample-studio
     version: main
   bkn-studio:
     chart: bkn-studio
-    version: main
-  # Reviewed sample service build with dynamic uninstall (#125 / 020 backport #130).
-  # Keep this explicit pin until a replacement release has been verified.
-  bkn-sample-studio:
-    chart: bkn-sample-studio
     version: main
