@@ -593,6 +593,8 @@ main() {
                 if [[ "${action}" == init && "${OFFLINE_MODE}" == true && -f /etc/kubernetes/admin.conf ]]; then
                     source "${SCRIPT_DIR}/scripts/lib/k8s_offline_images.sh" || return 1
                     export KUBECONFIG=/etc/kubernetes/admin.conf
+                    source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh" || return 1
+                    configure_offline_containerd_registry /etc/containerd/config.toml "${OFFLINE_REGISTRY}" "${OFFLINE_REGISTRY_SCHEME:-http}" || return 1
                     switch_existing_k8s_offline_images || return 1
                     existing_offline_cluster=true
                 fi
@@ -627,6 +629,10 @@ main() {
                         exit 1
                     fi
                     install_ingress_nginx || return 1
+                fi
+
+                if [[ "${existing_offline_cluster}" == true ]]; then
+                    check_offline_k8s_workloads_ready || return 1
                 fi
 
                 if [[ "${AUTO_GENERATE_CONFIG}" == "true" ]]; then

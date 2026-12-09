@@ -140,9 +140,6 @@ switch_existing_k8s_offline_images() (
                 workload_namespaces+=("$ns")
                 printf '%s\n' "${images[@]}" > "$backup/$i.images"
                 printf '%s\n' "${old_images[@]}" > "$backup/$i.previous"
-            elif ! kubectl -n "$ns" rollout status "$workload" --timeout=300s; then
-                log_error "$ns/$workload did not become ready with its offline images."
-                return 1
             fi
         done
     done
@@ -244,3 +241,23 @@ switch_existing_k8s_offline_images() (
     done
     log_info 'Kubernetes offline image switch completed.'
 )
+
+check_offline_k8s_workloads_ready() {
+    local ns workload found
+    local -a workloads
+    for ns in kube-system kube-flannel ingress-nginx; do
+        case "$ns" in
+            kube-system) workloads=(daemonset/kube-flannel-ds deployment/coredns daemonset/kube-proxy deployment/local-path-provisioner) ;;
+            kube-flannel) workloads=(daemonset/kube-flannel-ds) ;;
+            ingress-nginx) workloads=(deployment/ingress-nginx-controller daemonset/ingress-nginx-controller) ;;
+        esac
+        for workload in "${workloads[@]}"; do
+            found="$(kubectl --request-timeout=10s -n "$ns" get "$workload" --ignore-not-found -o name)" || return 1
+            [[ -n "$found" ]] || continue
+            if ! kubectl -n "$ns" rollout status "$workload" --timeout=300s; then
+                log_error "$ns/$workload did not become ready."
+                return 1
+            fi
+        done
+    done
+}
