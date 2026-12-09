@@ -287,11 +287,11 @@ allow_master_scheduling() {
 install_cni() {
     log_info "Installing Flannel CNI plugin..."
 
-    if kubectl get daemonset kube-flannel-ds -n kube-flannel >/dev/null 2>&1; then
+    if kubectl get daemonset kube-flannel-ds -n kube-system >/dev/null 2>&1; then
         local desired
         local ready
-        desired=$(kubectl get daemonset kube-flannel-ds -n kube-flannel -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || echo "")
-        ready=$(kubectl get daemonset kube-flannel-ds -n kube-flannel -o jsonpath='{.status.numberReady}' 2>/dev/null || echo "")
+        desired=$(kubectl get daemonset kube-flannel-ds -n kube-system -o jsonpath='{.status.desiredNumberScheduled}' 2>/dev/null || echo "")
+        ready=$(kubectl get daemonset kube-flannel-ds -n kube-system -o jsonpath='{.status.numberReady}' 2>/dev/null || echo "")
         if [[ -n "${desired}" && -n "${ready}" && "${desired}" == "${ready}" && "${ready}" != "0" ]]; then
             log_info "Flannel is already installed and ready (daemonset Ready ${ready}/${desired}), skipping"
             return 0
@@ -313,7 +313,7 @@ install_cni() {
     
     log_info "Waiting for Flannel pods to be ready..."
     sleep 10
-    kubectl wait --for=condition=Ready pods --all -n kube-flannel --timeout=300s 2>/dev/null || true
+    kubectl wait --for=condition=Ready pods -l app=flannel -n kube-system --timeout=300s 2>/dev/null || true
     
     # Restart containerd to ensure CNI plugin is properly initialized
     log_info "Restarting containerd to ensure CNI plugin initialization..."
