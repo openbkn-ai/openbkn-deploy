@@ -589,16 +589,29 @@ main() {
         case "${action}" in
             install|init)
                 check_root
+                local existing_offline_cluster=false
+                if [[ "${action}" == init && "${OFFLINE_MODE}" == true && -f /etc/kubernetes/admin.conf ]]; then
+                    source "${SCRIPT_DIR}/scripts/lib/k8s_offline_images.sh" || return 1
+                    export KUBECONFIG=/etc/kubernetes/admin.conf
+                    source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh" || return 1
+                    configure_offline_containerd_registry /etc/containerd/config.toml "${OFFLINE_REGISTRY}" "${OFFLINE_REGISTRY_SCHEME:-http}" || return 1
+                    switch_existing_k8s_offline_images || return 1
+                    existing_offline_cluster=true
+                fi
                 # Pre-install dependencies (containerd, k8s, helm) before k8s init
                 log_info "Pre-installing dependencies..."
                 detect_package_manager || return 1
                 install_kubernetes || return 1
-                install_containerd || return 1
+                if [[ "${existing_offline_cluster}" != true ]]; then
+                    install_containerd || return 1
+                fi
                 install_helm || return 1
                 
                 check_prerequisites || return 1
                 reconcile_openbkn_firewall api || return 1
-                init_k8s_master || return 1
+                if [[ "${existing_offline_cluster}" != true ]]; then
+                    init_k8s_master || return 1
+                fi
                 allow_master_scheduling || return 1
                 install_cni || return 1
                 wait_for_dns || return 1
@@ -616,6 +629,10 @@ main() {
                         exit 1
                     fi
                     install_ingress_nginx || return 1
+                fi
+
+                if [[ "${existing_offline_cluster}" == true ]]; then
+                    check_offline_k8s_workloads_ready || return 1
                 fi
 
                 if [[ "${AUTO_GENERATE_CONFIG}" == "true" ]]; then

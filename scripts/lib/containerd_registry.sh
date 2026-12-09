@@ -2,6 +2,19 @@
 # Copyright openbkn.ai
 # Licensed under the OpenBKN License. See LICENSE-OPENBKN.txt in the project root.
 
+# The service can be active before the CRI plugin finishes initialization.
+wait_for_containerd_cri() {
+    local attempt
+    for ((attempt=0; attempt<15; attempt++)); do
+        if crictl --timeout=2s info >/dev/null 2>&1; then
+            return 0
+        fi
+        if (( attempt < 14 )); then sleep 2; fi
+    done
+    log_error 'Containerd CRI did not become ready after 15 attempts.'
+    return 1
+}
+
 # Set an empty CRI registry config_path, preserving an existing custom path.
 configure_containerd_registry_path() {
     local config="$1" plugin tmp directory
@@ -46,3 +59,62 @@ configure_containerd_registry_path() {
     rm -f "$tmp" "${tmp}.path"
     printf '%s\n' "$directory"
 }
+
+# Configure only the requested offline registry. Existing mirror and hosts
+# settings are retained. Containerd rejects mirrors combined with config_path.
+configure_offline_containerd_registry() (
+    local config="$1" registry="$2" scheme="${3:-http}" plugin path legacy staged backup hosts_dir hosts_file created_hosts=false
+    [[ "$registry" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*(:[0-9]+)?$ ]] || { log_error 'Invalid offline registry'; return 1; }
+    [[ "$scheme" == http || "$scheme" == https ]] || { log_error 'Invalid offline registry scheme'; return 1; }
+    [[ -s "$config" ]] || { log_error "Missing containerd config: $config"; return 1; }
+    if grep -q 'io\.containerd\.cri\.v1\.images' "$config"; then
+        plugin='io.containerd.cri.v1.images'
+    else
+        plugin='io.containerd.grpc.v1.cri'
+    fi
+    legacy=$(awk -v plugin="$plugin" '
+        /^[[:space:]]*\[/ {
+            line=$0; gsub(/[\047\042[:space:]]/, "", line)
+            if (index(line, "[plugins." plugin ".registry.mirrors.") == 1) found=1
+        }
+        END { print found ? "true" : "false" }
+    ' "$config") || return 1
+    if [[ "$legacy" == true ]]; then
+        if grep -Fq "[plugins.\"${plugin}\".registry.mirrors.\"${registry}\"]" "$config"; then
+            log_info "Existing containerd mirror for $registry retained."
+            return 0
+        fi
+        staged=$(mktemp) || return 1
+        cp -p "$config" "$staged" || return 1
+        printf '\n[plugins."%s".registry.mirrors."%s"]\n  endpoint = ["%s://%s"]\n' "$plugin" "$registry" "$scheme" "$registry" >> "$staged" || return 1
+    else
+        staged=$(mktemp) || return 1
+        cp -p "$config" "$staged" || return 1
+        path=$(configure_containerd_registry_path "$staged") || return 1
+        hosts_dir="$path/$registry"
+        hosts_file="$hosts_dir/hosts.toml"
+        mkdir -p "$hosts_dir" || return 1
+        if [[ ! -f "$hosts_file" ]]; then
+            if ( set -o noclobber; printf 'server = "%s://%s"\n[host."%s://%s"]\n  capabilities = ["pull", "resolve"]\n' "$scheme" "$registry" "$scheme" "$registry" > "$hosts_file" ); then
+                created_hosts=true
+            else
+                log_error "Cannot create $hosts_file"; return 1
+            fi
+        fi
+    fi
+    if cmp -s "$config" "$staged"; then
+        rm -f "$staged"
+        return 0
+    fi
+    backup=$(mktemp) || return 1
+    cp -p "$config" "$backup" || return 1
+    if ! { cat "$staged" > "$config" && systemctl restart containerd && wait_for_containerd_cri; }; then
+        log_error 'Containerd registry configuration failed; restoring previous configuration.'
+        cat "$backup" > "$config" && systemctl restart containerd && wait_for_containerd_cri || log_error "Restore containerd configuration from $backup"
+        if [[ "$created_hosts" == true ]]; then rm -f "$hosts_file"; fi
+        rm -f "$staged"
+        return 1
+    fi
+    rm -f "$staged" "$backup"
+    log_info "Containerd registry configured for $registry."
+)
