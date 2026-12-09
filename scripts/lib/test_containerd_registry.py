@@ -29,3 +29,62 @@ class RegistryTest(unittest.TestCase):
     def test_missing_registry_section(self):
         updated, _ = configure('version = 3\n[plugins."io.containerd.cri.v1.images"]\nsnapshotter = "overlayfs"\n')
         self.assertIn('[plugins."io.containerd.cri.v1.images".registry]', updated)
+
+    def test_cri_wait_retries_and_stops_at_limit(self):
+        script = '''
+source "$1"
+log_error(){ :; }
+sleep(){ :; }
+calls=0
+crictl(){ calls=$((calls+1)); [[ "$*" == '--timeout=2s info' && "$calls" -ge "$ready_after" ]]; }
+ready_after=3
+wait_for_containerd_cri || exit 1
+[[ "$calls" == 3 ]] || exit 2
+calls=0
+ready_after=99
+if wait_for_containerd_cri; then exit 3; fi
+[[ "$calls" == 15 ]]
+'''
+        result = subprocess.run(['bash', '-c', script, '_', str(SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_registry_restart_wait_and_rollback(self):
+        for fail_initial in (False, True):
+            with self.subTest(fail_initial=fail_initial), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                config = root / 'config.toml'
+                original = ('[plugins."io.containerd.grpc.v1.cri".registry]\n'
+                            'config_path = ""\n'
+                            '[plugins."io.containerd.grpc.v1.cri".registry.mirrors."docker.io"]\n'
+                            'endpoint = ["https://existing.example"]\n')
+                config.write_text(original)
+                script = '''
+source "$1"
+log_info(){ :; }
+log_error(){ :; }
+sleep(){ :; }
+config="$2"; fail_initial="$3"; restarts="$4"
+systemctl(){ echo restart >> "$restarts"; calls=0; }
+crictl(){
+    calls=$((calls+1))
+    if [[ "$fail_initial" == true && $(wc -l < "$restarts") == 1 ]]; then return 1; fi
+    [[ "$calls" -ge 3 ]]
+}
+configure_offline_containerd_registry "$config" registry.test:5000 http
+'''
+                result = subprocess.run(['bash', '-c', script, '_', str(SCRIPT), str(config),
+                                         str(fail_initial).lower(), str(root / 'restarts')],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, not fail_initial, result.stderr)
+                restarts = (root / 'restarts').read_text().splitlines()
+                self.assertEqual(len(restarts), 2 if fail_initial else 1)
+                if fail_initial:
+                    self.assertEqual(config.read_text(), original)
+                else:
+                    self.assertIn('https://existing.example', config.read_text())
+                    self.assertIn('http://registry.test:5000', config.read_text())
+                    # An identical rerun must not restart the runtime.
+                    rerun = subprocess.run(['bash', '-c', script, '_', str(SCRIPT), str(config),
+                                            'false', str(root / 'restarts')], capture_output=True, text=True)
+                    self.assertEqual(rerun.returncode, 0, rerun.stderr)
+                    self.assertEqual((root / 'restarts').read_text().splitlines(), restarts)

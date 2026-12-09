@@ -1,5 +1,7 @@
 # Switch the kubeadm components installed by OpenBKN on an existing single-node
 # cluster. Use images already prepared in the local CRI image store.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/containerd_registry.sh"
+
 _k8s_offline_image() {
     local image="$1" leaf="${1##*/}" path
     if [[ ! "$image" =~ ^[a-zA-Z0-9][a-zA-Z0-9._:/@-]*$ ]]; then
@@ -196,8 +198,8 @@ switch_existing_k8s_offline_images() (
         }
         log_info "Switching containerd pause image to $pause_target"
         if ! { cat "$backup/containerd.next" > "$config" &&
-            systemctl restart containerd && crictl info >/dev/null; }; then
-            cat "$backup/containerd.toml" > "$config" && systemctl restart containerd ||
+            systemctl restart containerd && wait_for_containerd_cri; }; then
+            cat "$backup/containerd.toml" > "$config" && systemctl restart containerd && wait_for_containerd_cri ||
                 log_error "Restore containerd from $backup/containerd.toml"
             log_error 'Could not switch containerd pause image.'
             return 1

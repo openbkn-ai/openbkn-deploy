@@ -2,6 +2,19 @@
 # Copyright openbkn.ai
 # Licensed under the OpenBKN License. See LICENSE-OPENBKN.txt in the project root.
 
+# The service can be active before the CRI plugin finishes initialization.
+wait_for_containerd_cri() {
+    local attempt
+    for ((attempt=0; attempt<15; attempt++)); do
+        if crictl --timeout=2s info >/dev/null 2>&1; then
+            return 0
+        fi
+        if (( attempt < 14 )); then sleep 2; fi
+    done
+    log_error 'Containerd CRI did not become ready after 15 attempts.'
+    return 1
+}
+
 # Set an empty CRI registry config_path, preserving an existing custom path.
 configure_containerd_registry_path() {
     local config="$1" plugin tmp directory
@@ -95,9 +108,9 @@ configure_offline_containerd_registry() (
     fi
     backup=$(mktemp) || return 1
     cp -p "$config" "$backup" || return 1
-    if ! { cat "$staged" > "$config" && systemctl restart containerd && crictl info >/dev/null 2>&1; }; then
+    if ! { cat "$staged" > "$config" && systemctl restart containerd && wait_for_containerd_cri; }; then
         log_error 'Containerd registry configuration failed; restoring previous configuration.'
-        cat "$backup" > "$config" && systemctl restart containerd && crictl info >/dev/null 2>&1 || log_error "Restore containerd configuration from $backup"
+        cat "$backup" > "$config" && systemctl restart containerd && wait_for_containerd_cri || log_error "Restore containerd configuration from $backup"
         if [[ "$created_hosts" == true ]]; then rm -f "$hosts_file"; fi
         rm -f "$staged"
         return 1
