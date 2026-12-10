@@ -81,6 +81,7 @@ prepare_infra_install() {
         return 1
     }
     if [[ "${OFFLINE_MODE}" == true ]]; then
+        BKN_INFRA_CHARTS_DIR="${charts_dir}"
         log_info "Offline infra: local Charts from ${charts_dir}; image registry ${OFFLINE_REGISTRY}"
         log_info 'Images must already be mirrored; host tools must already be installed. No public download fallback.'
     fi

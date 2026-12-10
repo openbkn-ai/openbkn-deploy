@@ -36,6 +36,7 @@ source "${SCRIPT_DIR}/scripts/services/minio.sh"
 source "${SCRIPT_DIR}/scripts/services/openbkn.sh"
 source "${SCRIPT_DIR}/scripts/services/status.sh"
 source "${SCRIPT_DIR}/scripts/lib/infra_install.sh"
+source "${SCRIPT_DIR}/scripts/lib/infra_offline_images.sh"
 
 usage() {
     echo "Kubernetes Infrastructure Initialization Script"
@@ -590,7 +591,7 @@ main() {
             install|init)
                 check_root
                 local existing_offline_cluster=false
-                if [[ "${action}" == init && "${OFFLINE_MODE}" == true && -f /etc/kubernetes/admin.conf ]]; then
+                if [[ "${OFFLINE_MODE}" == true && -f /etc/kubernetes/admin.conf ]]; then
                     source "${SCRIPT_DIR}/scripts/lib/k8s_offline_images.sh" || return 1
                     export KUBECONFIG=/etc/kubernetes/admin.conf
                     source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh" || return 1
@@ -855,7 +856,8 @@ main() {
                 log_info "  Deploying Infrastructure (K8s + Data Services)"
                 log_info "=========================================="
                 main k8s install || return 1
-                BKN_INFRA_RECONCILE_MARIADB_CHART=true main data-services install || return 1
+                BKN_INFRA_RECONCILE_MARIADB_CHART=true BKN_OFFLINE_INFRA_INSTALL="${OFFLINE_MODE}" \
+                    main data-services install || return 1
                 show_status
                 log_info "Infrastructure deployment completed!"
                 ;;
