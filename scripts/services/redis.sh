@@ -10,6 +10,33 @@ install_redis() {
 }
 
 # Install Redis in sentinel mode using local chart (redis)
+# Preserve the selected repository while reconciling the configured Redis build.
+_redis_target_image() {
+    local image="$1"
+    [[ -n "${REDIS_IMAGE_TAG:-}" ]] || { printf '%s\n' "$image"; return; }
+    image="${image%@*}"
+    if [[ "${image##*/}" == *:* ]]; then image="${image%:*}"; fi
+    printf '%s:%s\n' "$image" "$REDIS_IMAGE_TAG"
+}
+
+_redis_upgrade_image_if_needed() {
+    local ns="$1" chart="$2" image target
+    image="$(kubectl get sts redis-redis -n "$ns" \
+        -o jsonpath='{.spec.template.spec.containers[?(@.name=="redis")].image}')" || return 1
+    [[ -n "$image" ]] || { log_error 'Cannot inspect the installed Redis image.'; return 1; }
+    target="$(_redis_target_image "$image")" || return 1
+    if [[ "$image" == "$target" ]]; then
+        log_info "Redis is already installed without resource limits and uses the configured image. Skipping upgrade."
+        return 0
+    fi
+    log_info "Upgrading Redis image: $image -> $target (retaining existing Helm values and credentials)."
+    helm upgrade redis "$chart" -n "$ns" --reuse-values \
+        --set-string "image.redis.tag=$REDIS_IMAGE_TAG" --atomic --wait --timeout=600s || return 1
+    if [[ "${REDIS_AUTO_PATCH_ACL:-false}" == true ]]; then
+        _redis_inject_wipe_acl_init "$ns" redis-redis || return 1
+    fi
+}
+
 _redis_resolve_image_defaults() {
     local image_registry
     image_registry="$(resolve_openbkn_image_registry "${REDIS_IMAGE_REGISTRY:-}")"
@@ -40,8 +67,8 @@ install_redis_sentinel_local() {
         else
             limit_status=$?
             if [[ "${limit_status}" == "1" ]]; then
-                log_info "Redis is already installed without resource limits. Skipping upgrade."
-                return 0
+                _redis_upgrade_image_if_needed "$ns" "$chart_ref"
+                return $?
             fi
             log_error "Could not inspect Redis Helm manifest for resource limits; skipping upgrade."
             return 1
@@ -205,6 +232,13 @@ _redis_inject_wipe_acl_init() {
     [[ -n "${image}" ]] || { log_warn "ACL self-heal: ${ns}/${sts} not found; skip."; return 1; }
     if kubectl get sts "${sts}" -n "${ns}" -o jsonpath='{.spec.template.spec.initContainers[*].name}' 2>/dev/null \
         | tr ' ' '\n' | grep -qx 'wipe-stale-acl'; then
+        local acl_image
+        acl_image="$(kubectl get sts "${sts}" -n "${ns}" \
+            -o jsonpath='{.spec.template.spec.initContainers[?(@.name=="wipe-stale-acl")].image}')" || return 1
+        if [[ "$acl_image" != "$image" ]]; then
+            kubectl set image sts/"${sts}" -n "${ns}" "wipe-stale-acl=$image" || return 1
+            kubectl rollout status sts/"${sts}" -n "${ns}" --timeout=600s || return 1
+        fi
         return 0
     fi
     log_info "Injecting wipe-stale-acl initContainer on ${ns}/${sts} (permanent ACL drift fix)..."

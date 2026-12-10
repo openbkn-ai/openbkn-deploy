@@ -128,6 +128,7 @@ _infra_plan_offline_release() {
             key="$kind $name $category $container"
             if [[ "$release" == redis && "$category/$container" == init/wipe-stale-acl && ! ${expected["$key"]+set} ]]; then
                 new="$(_infra_offline_image "$old")" || { log_error "Cannot map $ns/$name image $old."; return 1; }
+                new="$(_redis_target_image "$new")" || return 1
                 if [[ "$new" != "$old" ]]; then
                     required_images["$new"]=1
                     acl_workload="$kind_name"
@@ -161,6 +162,11 @@ _infra_plan_offline_release() {
             ! new="$(_infra_offline_image "$old")"; then
             log_error "Cannot map $ns/$name container $container image $old to $OFFLINE_REGISTRY."
             return 1
+        fi
+        if [[ "$chart_name" == redis ]]; then
+            case "$container" in
+                redis|sentinel|config-init) new="$(_redis_target_image "$new")" || return 1 ;;
+            esac
         fi
         if [[ "$new" != "$old" ]]; then changed=true; fi
         expected["$row"]="$new"
