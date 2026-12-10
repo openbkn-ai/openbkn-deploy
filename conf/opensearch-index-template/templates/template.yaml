@@ -1,0 +1,36 @@
+{{- if not (semverCompare ">=3.10.1-0" .Values.version.number) -}}
+# skip-version
+{{- else -}}
+{{- $name := "openbkn-vega" -}}
+{{- $patterns := list "vega-dataset-*" "vega-build-*" -}}
+{{- $priority := int .Values.priority -}}
+{{- $settings := dict "number_of_shards" (toString .Values.shards) "number_of_replicas" "0" "auto_expand_replicas" "0-1" -}}
+{{- $desired := dict "index_patterns" $patterns "priority" $priority "template" (dict "settings" $settings) "_meta" (dict "managed_by" "openbkn-deploy") -}}
+{{- $unchanged := false -}}
+{{- if not (kindIs "slice" .Values.index_templates) -}}{{ fail "Invalid index template API response" }}{{- end -}}
+{{- range .Values.index_templates -}}
+  {{- $t := .index_template -}}
+  {{- $otherName := .name -}}
+  {{- if eq .name $name -}}
+    {{- if ne (dig "_meta" "managed_by" "" $t) "openbkn-deploy" -}}
+      {{- fail "Template openbkn-vega is operator-managed; refusing to overwrite it" -}}
+    {{- end -}}
+    {{- $s := dig "template" "settings" "index" (dict) $t -}}
+    {{- $unchanged = and (deepEqual $patterns $t.index_patterns) (eq (int $t.priority) $priority) (eq (toString $s.number_of_shards) (toString $.Values.shards)) (eq (toString $s.number_of_replicas) "0") (eq $s.auto_expand_replicas "0-1") -}}
+    {{- if or $t.composed_of $t.data_stream $t.template.mappings $t.template.aliases -}}
+      {{- fail "Managed Vega template has custom mappings/aliases/components; refusing to overwrite it" -}}
+    {{- end -}}
+  {{- else -}}
+    {{- range $t.index_patterns -}}
+      {{/* Conservatively detect overlapping glob prefixes, including broad patterns. */}}
+      {{- $prefix := regexFind "^[^*?\\[]*" . -}}
+      {{- if and (ge (int $t.priority) $priority) (or (hasPrefix $prefix "vega-dataset-") (hasPrefix "vega-dataset-" $prefix) (hasPrefix $prefix "vega-build-") (hasPrefix "vega-build-" $prefix)) -}}
+        {{- fail (printf "Template %s pattern %s overlaps Vega at priority %d (requested %d); resolve the conflict explicitly" $otherName . (int $t.priority) $priority) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{ if $unchanged }}# unchanged{{ else }}
+{{ toJson $desired }}
+{{ end }}
+{{- end -}}

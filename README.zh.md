@@ -756,3 +756,5 @@ Chart 目录中须提供下面的完整归档（包括所需子 Chart），默�
 镜像应预先同步到内网仓库。可在有网的准备环境运行 `scripts/sync-k8s-images.sh <仓库地址> <K8s精确版本>`，并核对自定义镜像及版本的覆盖情况。K8s 镜像沿用 `<仓库>/google_containers`，数据服务及 Flannel/存储镜像沿用 `<仓库>/openbkn-ai` 的路径规则。离线初始化使用本机 `kubeadm version -o short` 的精确版本，不查询公网 `stable` 版本；同步镜像时须使用相同版本。
 
 基础设施安装完成后，再使用同一镜像仓库执行 `openbkn install`。基础设施步骤不询问业务初始密码。此离线流程仍会访问内网镜像仓库及 Kubernetes API，原在线命令行为保持不变。
+
+内置 OpenSearch 3.10.1 的 Vega 索引默认使用 1 主分片、自动副本 `0-1`，安装和升级后会检查部署管理的索引模板。参数、冲突处理和已有索引的调整说明见 [Vega 索引模板](docs/opensearch-vega-index-template.zh.md)。

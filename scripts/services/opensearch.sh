@@ -1,4 +1,4 @@
-
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/opensearch_index_template.sh"
 _opensearch_resolve_image_defaults() {
     local image_registry
     image_registry="$(resolve_openbkn_image_registry "${OPENSEARCH_IMAGE_REGISTRY:-}")"
@@ -295,6 +295,7 @@ install_opensearch() {
                 if [[ "${OPENSEARCH_SNAPSHOT_ENABLED}" == "true" ]]; then
                     _opensearch_configure_snapshots --if-missing || return 1
                 fi
+                ensure_opensearch_vega_index_template || return 1
                 return 0
             else
                 log_error "Could not inspect OpenSearch Helm manifest for resource limits; skipping upgrade."
@@ -535,6 +536,7 @@ EOF
         return 1
     fi
 
+    ensure_opensearch_vega_index_template || return 1
     local service_name="${OPENSEARCH_CLUSTER_NAME}-${OPENSEARCH_NODE_GROUP}"
     log_info "OpenSearch installed successfully"
     log_info "OpenSearch connection info:"
