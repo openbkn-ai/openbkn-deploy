@@ -749,7 +749,9 @@ Chart 目录中须提供下面的完整归档（包括所需子 Chart），默�
 - `opensearch-2.36.0.tgz`
 - `ingress-nginx-4.13.1.tgz`（`AUTO_INSTALL_INGRESS_NGINX=false` 时不需要）
 
-MinIO 继续由脚本直接安装，无须 Chart。仓库内的 `conf/kube-flannel.yml`、`conf/local-path-storage.yaml` 必须随交付物保留，关闭自动存储安装时不检查后者。脚本在安装前汇总检查工具、版本、Chart 内容和本地清单；不完整则停止，不回退到公网获取缺失文件。检查不验证镜像是否已在仓库中或节点实际拉取权限，需在交付前验证。
+全新安装的 MinIO 由脚本直接部署，无须 Chart。仓库内的 `conf/kube-flannel.yml`、`conf/local-path-storage.yaml` 必须随交付物保留，关闭自动存储安装时不检查后者。脚本在安装前汇总检查工具、版本、Chart 内容和本地清单，不回退到公网获取缺失文件。
+
+对已安装的 MariaDB、Redis、Kafka、OpenSearch 和由 OpenBKN 管理的 MinIO，同一条离线命令会将数据服务镜像切换到目标内网仓库，保留当前镜像版本。更新前会检查迁移所需镜像能否从内网仓库拉取，缺少历史标签时停止。已有 Helm 服务通常需要与已安装版本一致的本地 Chart，MariaDB 支持从 `1.0.0` 升级到 `1.0.1`。旧版 Sandbox 管理的 MinIO 使用原 Sandbox release，需要对应版本的本地 Chart，可放在 `--charts_dir` 或离线包的 `service-package/charts/`。切换会重建相关 Pod，单副本环境应安排维护窗口。
 
 镜像应预先同步到内网仓库。可在有网的准备环境运行 `scripts/sync-k8s-images.sh <仓库地址> <K8s精确版本>`，并核对自定义镜像及版本的覆盖情况。K8s 镜像沿用 `<仓库>/google_containers`，数据服务及 Flannel/存储镜像沿用 `<仓库>/openbkn-ai` 的路径规则。离线初始化使用本机 `kubeadm version -o short` 的精确版本，不查询公网 `stable` 版本；同步镜像时须使用相同版本。
 

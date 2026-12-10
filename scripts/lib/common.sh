@@ -1726,13 +1726,19 @@ ensure_data_services() {
 
     log_info "Ensuring platform data services (MariaDB/Redis/Kafka/OpenSearch/MinIO)..."
 
-    install_mariadb || return 1
-    install_redis || return 1
-    install_kafka || return 1
+    if [[ "${BKN_OFFLINE_INFRA_INSTALL:-false}" == true ]]; then
+        reconcile_offline_data_images || return 1
+    else
+        install_mariadb || return 1
+        install_redis || return 1
+        install_kafka || return 1
+    fi
     if [[ "${AUTO_INSTALL_INGRESS_NGINX}" == "true" ]]; then
         install_ingress_nginx || return 1
     fi
-    install_opensearch || return 1
+    if [[ "${BKN_OFFLINE_INFRA_INSTALL:-false}" != true ]]; then
+        install_opensearch || return 1
+    fi
     install_minio || return 1
 
     if [[ "${AUTO_GENERATE_CONFIG}" == "true" ]]; then
