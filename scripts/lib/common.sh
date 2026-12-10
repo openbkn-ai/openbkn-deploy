@@ -1728,6 +1728,7 @@ ensure_data_services() {
 
     if [[ "${BKN_OFFLINE_INFRA_INSTALL:-false}" == true ]]; then
         reconcile_offline_data_images || return 1
+        ensure_opensearch_vega_index_template || return 1
     else
         install_mariadb || return 1
         install_redis || return 1

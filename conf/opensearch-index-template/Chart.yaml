@@ -1,0 +1,3 @@
+apiVersion: v2
+name: openbkn-opensearch-index-template
+version: 0.1.0

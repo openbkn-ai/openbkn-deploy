@@ -4,6 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "${SCRIPT_DIR}/scripts/lib/common.sh"
 source "${SCRIPT_DIR}/scripts/services/opensearch.sh"
+ensure_opensearch_vega_index_template() { :; }
 
 fail() {
     echo "FAIL: $*" >&2
