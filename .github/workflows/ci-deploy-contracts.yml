@@ -44,6 +44,7 @@ jobs:
           bash scripts/services/config_observability_test.sh
           bash scripts/services/openbkn_audit_consumer_test.sh
           bash scripts/services/openbkn_helm_upgrade_test.sh
+          bash scripts/services/openbkn_notify_test.sh
       - name: Fresh-install defaults (Helm version, secrets, accounts, storage, onboard)
         run: |
           bash -n scripts/lib/oss_storage.sh scripts/services/mariadb.sh dev/lib/mac_cluster.sh dev/lib/mac_common.sh onboard.sh

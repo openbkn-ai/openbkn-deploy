@@ -443,6 +443,10 @@ host/port/type,丢弃 password/user/key/token),也不暴露健康端点的原始
 
 登录后进入 Studio 首页 → 一键体验，点击“刷新样例”扫描官方版本，查看说明并安装。没有在线目录时，管理员可以“导入离线包”，其固定数据镜像仍须在集群可用。内部 `openbkn-samples` Kubernetes 命名空间由 Chart 管理。当前按一个环境一个 OpenBKN 实例交付；不支持已安装样例的原地升级和卸载。样例开发及版本变更见 [开发指南](https://github.com/openbkn-ai/bkn-samples/blob/main/docs/SAMPLE_DEVELOPMENT_GUIDE.md)。
 
+### 站内通知
+
+标准产品清单包含 `bkn-notify`，安装在建表的 `core-data-migrator` 之后、各发布方之前。清单安装 `bkn-notify` 时，安装脚本通过 Chart 配置 `bknNotify.url` 把集群内地址 `http://bkn-notify:8080` 传给 `bkn-safe`、`vega-backend` 和 `agent-retrieval`（可用 `OPENBKN_NOTIFY_URL` 修改）；清单不安装时不传地址，这些服务不发布通知。Ingress 只开放用户接口 `/api/notify/v1`。社区版 Studio 没有权限申请页面，因此安装脚本同时为 `agent-retrieval` 设置 `permissionRequest.disabled=true`：Context Loader 不再给出申请链接，也不发相应的通知。`config.yaml`、运行时部署描述或 `--set` 中的 `permissionRequest.disabled` 优先。即使 Chart 版本未改变，也会更新这两项配置。
+
 ## 📁 Project Structure
 
 ```text

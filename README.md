@@ -496,6 +496,10 @@ With the sample service's standard-API runtime defaults, leave `platform.version
 
 After signing in, open Studio Home → One-click experience. Click **Refresh samples** to scan official releases, inspect a version's release notes and install it. Without an online catalog, administrators can **Import offline package**; its fixed data image must be available to the cluster. The internal `openbkn-samples` Kubernetes namespace is managed by the Chart. The current scope is one OpenBKN instance per environment; in-place sample upgrades and uninstall are not supported. See the [sample development guide](https://github.com/openbkn-ai/bkn-samples/blob/main/docs/SAMPLE_DEVELOPMENT_GUIDE.md).
 
+### In-app notifications
+
+The standard product composition includes `bkn-notify`, installed after `core-data-migrator` (which creates its tables) and before the services that publish to it. When the manifest installs `bkn-notify`, the installer gives `bkn-safe`, `vega-backend` and `agent-retrieval` its in-cluster address `http://bkn-notify:8080` through the Chart value `bknNotify.url` (set `OPENBKN_NOTIFY_URL` to change it); with a manifest that does not install it, they get no address and publish nothing. Only the user API `/api/notify/v1` goes through the Ingress. The community Studio has no permission-request page, so the installer also sets `permissionRequest.disabled=true` on `agent-retrieval`: Context Loader then gives no request links and sends no notifications about them. `permissionRequest.disabled` in `config.yaml`, in a runtime profile or in `--set` takes precedence. Both settings are reconciled even when the Chart version is unchanged.
+
 ## 📁 Project Structure
 
 ```text
