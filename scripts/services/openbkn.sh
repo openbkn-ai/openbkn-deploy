@@ -1825,6 +1825,96 @@ print(value)
 PY_GATEWAY
 }
 
+# In-app notifications. Publishers reach bkn-notify's internal API through
+# BKN_NOTIFY_URL, which their charts take from bknNotify.url; empty turns
+# publishing off. The address is given only when the manifest installs
+# bkn-notify: a publisher pointed at a release that does not exist retries and
+# drops every notification.
+OPENBKN_NOTIFY_URL="${OPENBKN_NOTIFY_URL:-http://bkn-notify:8080}"
+_OPENBKN_NOTIFY_PUBLISHERS=(
+    bkn-safe
+    vega-backend
+    agent-retrieval
+)
+
+_openbkn_manifest_has_notify() {
+    local release_name
+    while IFS= read -r release_name; do
+        [[ "${release_name}" == bkn-notify ]] && return 0
+    done < <(_openbkn_release_names 2>/dev/null)
+    return 1
+}
+
+# Whether config.yaml or the provider's runtime values already choose
+# agent-retrieval's permissionRequest.disabled. The installer's value is only a
+# default, and its --set would otherwise override either of them.
+_openbkn_permission_request_chosen() {
+    if [[ -f "${CONFIG_YAML_PATH:-}" && -n "$(config_yaml_top_field permissionRequest disabled)" ]]; then
+        return 0
+    fi
+    _openbkn_has_runtime_values agent-retrieval || return 1
+    python3 -c '
+import json, sys
+values = json.load(open(sys.argv[1]))
+section = values.get("permissionRequest") if isinstance(values, dict) else None
+sys.exit(0 if isinstance(section, dict) and "disabled" in section else 1)
+' "${_OPENBKN_RUNTIME_DIR}/agent-retrieval.values.json"
+}
+
+_openbkn_notify_profile_sets() {
+    local release_name="$1" url
+    if _openbkn_release_list_contains "${release_name}" "${_OPENBKN_NOTIFY_PUBLISHERS[@]}" && _openbkn_manifest_has_notify; then
+        # Helm strvals escapes backslashes and commas even with --set-string.
+        url="${OPENBKN_NOTIFY_URL//\\/\\\\}"
+        CORE_RELEASE_EXTRA_SET_STRINGS+=("bknNotify.url=${url//,/\\,}")
+    fi
+    # The community Studio has no permission-request page. Context Loader then
+    # must not put request links in its results, nor notify about them.
+    if [[ "${release_name}" == agent-retrieval ]] && ! _openbkn_permission_request_chosen; then
+        CORE_RELEASE_EXTRA_SETS+=("permissionRequest.disabled=true")
+    fi
+}
+
+# Compare the installed values with the notification settings this install
+# gives, so that re-running the installer wires a release whose Chart version
+# did not change. Values read failures preserve the existing skip policy;
+# mismatches reconcile.
+_openbkn_notify_profile_matches() {
+    local release_name="$1" namespace="$2" values item key override
+    local -a CORE_RELEASE_EXTRA_SETS=() CORE_RELEASE_EXTRA_SET_STRINGS=() expected=()
+    _openbkn_notify_profile_sets "${release_name}"
+    for item in "${CORE_RELEASE_EXTRA_SETS[@]-}" "${CORE_RELEASE_EXTRA_SET_STRINGS[@]-}"; do
+        [[ "${item}" == *=* ]] || continue
+        key="${item%%=*}"
+        if override="$(_openbkn_last_set_value "${key}" "${CORE_SET_VALUES[@]-}")"; then
+            item="${key}=${override}"
+        fi
+        expected+=("${item}")
+    done
+    [[ ${#expected[@]} -gt 0 ]] || return 0
+    if ! values="$(helm get values "${release_name}" -n "${namespace}" --all -o json 2>/dev/null)"; then
+        return 2
+    fi
+    python3 -c '
+import json, sys
+try:
+    installed = json.load(sys.stdin)
+except ValueError:
+    sys.exit(2)
+if not isinstance(installed, dict):
+    sys.exit(2)
+for item in sys.argv[1:]:
+    key, expected = item.split("=", 1)
+    current = installed
+    for part in key.split("."):
+        current = current.get(part) if isinstance(current, dict) else None
+    actual = str(current).lower() if isinstance(current, bool) else str(current)
+    if actual != expected.replace("\\,", ",").replace("\\\\", "\\"):
+        sys.exit(1)
+sys.exit(0)
+' "${expected[@]}" <<<"${values}"
+}
+
 _openbkn_release_extra_sets() {
     local release_name="$1"
     local namespace="${2:-${CORE_NAMESPACE}}"
@@ -1908,6 +1998,7 @@ _openbkn_release_extra_sets() {
             log_warn "Could not derive a hardware instance identity from any node (status.nodeInfo.systemUUID / machineID) — commercial licenses cannot be activated on this cluster until config.license.instanceId is set to a host-derived, stable value."
         fi
     fi
+    _openbkn_notify_profile_sets "${release_name}"
 }
 
 # Chart version equality alone is not sufficient for agent-observability: the
@@ -2075,6 +2166,20 @@ _openbkn_should_skip_upgrade() {
                 ;;
             *)
                 log_warn "Cannot read bkn-safe Helm values; preserving the version-skip decision."
+                return 0
+                ;;
+        esac
+    fi
+    if _openbkn_release_list_contains "${release_name}" "${_OPENBKN_NOTIFY_PUBLISHERS[@]}"; then
+        _openbkn_notify_profile_matches "${release_name}" "${namespace}"
+        case "$?" in
+            0) ;;
+            1)
+                log_info "Reconcile ${release_name}: installed notification settings differ."
+                return 1
+                ;;
+            *)
+                log_warn "Cannot read ${release_name} Helm values; preserving the version-skip decision."
                 return 0
                 ;;
         esac
