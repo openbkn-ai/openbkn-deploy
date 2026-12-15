@@ -599,19 +599,28 @@ main() {
                     switch_existing_k8s_offline_images || return 1
                     existing_offline_cluster=true
                 fi
-                # Pre-install dependencies (containerd, k8s, helm) before k8s init
-                log_info "Pre-installing dependencies..."
-                detect_package_manager || return 1
-                install_kubernetes || return 1
-                if [[ "${existing_offline_cluster}" != true ]]; then
-                    install_containerd || return 1
+                local prepared_offline_runtime=false OFFLINE_SANDBOX_IMAGE
+                if [[ "${OFFLINE_MODE}" == true && "${offline_infra_bootstrap:-false}" == true && "${existing_offline_cluster}" != true ]]; then
+                    prepared_offline_runtime=true
+                    check_prepared_offline_runtime || return 1
+                    install_kubernetes || return 1
+                    if ! helm version --short >/dev/null 2>&1; then
+                        log_error 'Offline infra requires a working Helm binary. Install Helm before initializing Kubernetes.'
+                        return 1
+                    fi
+                else
+                    log_info "Pre-installing dependencies..."
+                    detect_package_manager || return 1
+                    install_kubernetes || return 1
+                    if [[ "${existing_offline_cluster}" != true ]]; then
+                        install_containerd || return 1
+                    fi
+                    install_helm || return 1
+                    check_prerequisites || return 1
                 fi
-                install_helm || return 1
-                
-                check_prerequisites || return 1
                 reconcile_openbkn_firewall api || return 1
                 if [[ "${existing_offline_cluster}" != true ]]; then
-                    init_k8s_master || return 1
+                    init_k8s_master "${prepared_offline_runtime}" || return 1
                 fi
                 allow_master_scheduling || return 1
                 install_cni || return 1
@@ -852,6 +861,7 @@ main() {
         case "${action}" in
             install|init)
                 prepare_infra_install "$@" || return 1
+                local offline_infra_bootstrap="${OFFLINE_MODE}"
                 log_info "=========================================="
                 log_info "  Deploying Infrastructure (K8s + Data Services)"
                 log_info "=========================================="

@@ -126,8 +126,68 @@ imageRepository: ${IMAGE_REPOSITORY}
 EOF
 }
 
+# Validate the runtime kubeadm will use without changing its configuration.
+check_prepared_offline_runtime() {
+    local info config
+    systemctl is-active --quiet containerd || {
+        log_error 'Offline infra requires running containerd. Prepare the node with install-deps-and-upload.sh --prepare-kubeadm-runtime.'
+        return 1
+    }
+    info="$(crictl --runtime-endpoint unix:///var/run/containerd/containerd.sock --timeout=10s info)" || {
+        log_error 'Offline infra could not reach containerd CRI. Check the containerd journal and its registry configuration.'
+        return 1
+    }
+    if ! python3 -c '
+import json, sys
+info = json.load(sys.stdin)
+if not any(c.get("type") == "RuntimeReady" and c.get("status") is True
+           for c in info.get("status", {}).get("conditions", [])):
+    sys.exit("Containerd CRI reported RuntimeReady=false or missing RuntimeReady.")
+config = info.get("config", {}).get("containerd", {})
+runtime = config.get("runtimes", {}).get(config.get("defaultRuntimeName", "runc"), {})
+if runtime.get("options", {}).get("SystemdCgroup") is not True:
+    sys.exit("The default containerd runtime requires SystemdCgroup=true.")
+' <<< "$info"; then
+        log_error 'Offline infra runtime check failed. Check the containerd journal or prepare the node with --prepare-kubeadm-runtime.'
+        return 1
+    fi
+    config="$(containerd --config "${CONTAINERD_CONFIG:-/etc/containerd/config.toml}" config dump)" || return 1
+    OFFLINE_SANDBOX_IMAGE="$(awk '
+        /^[[:space:]]*\[/ { section=$0; gsub(/[[:space:]\047\042]/, "", section) }
+        (section == "[plugins.io.containerd.grpc.v1.cri]" && $1 == "sandbox_image") ||
+        (section == "[plugins.io.containerd.cri.v1.images.pinned_images]" && $1 == "sandbox") {
+            value=$3; gsub(/[\047\042]/, "", value); print value; exit
+        }
+    ' <<< "$config")"
+    if [[ "${OFFLINE_SANDBOX_IMAGE}" != "${OFFLINE_REGISTRY}/"* ]]; then
+        log_error "Offline infra requires a sandbox image in ${OFFLINE_REGISTRY}; configured image: ${OFFLINE_SANDBOX_IMAGE:-missing}. Prepare the node with --prepare-kubeadm-runtime."
+        return 1
+    fi
+}
+
+check_offline_kubeadm_images() {
+    local config="$1" images image
+    local -A checked=()
+    images="$(kubeadm config images list --config "$config")" || return 1
+    [[ -n "$images" ]] || { log_error 'kubeadm returned no required images.'; return 1; }
+    while IFS= read -r image; do
+        [[ -n "$image" ]] || continue
+        [[ -z "${checked[$image]:-}" ]] || continue
+        checked[$image]=1
+        if [[ "$image" != "${OFFLINE_REGISTRY}/"* ]]; then
+            log_error "Offline kubeadm image is outside the offline registry: $image"
+            return 1
+        fi
+        if ! crictl --image-endpoint unix:///var/run/containerd/containerd.sock pull "$image"; then
+            log_error "Cannot pull required offline image through containerd CRI: $image"
+            return 1
+        fi
+    done <<< "${images}"$'\n'"${OFFLINE_SANDBOX_IMAGE}"
+}
+
 # Initialize Kubernetes master node
 init_k8s_master() {
+    local prepared_offline_runtime="${1:-false}"
     log_info "Initializing Kubernetes master node..."
     log_info "Configuration: POD_CIDR=${POD_CIDR}, SERVICE_CIDR=${SERVICE_CIDR}"
 
@@ -171,32 +231,30 @@ init_k8s_master() {
         log_info "Offline mode: Using offline registry ${OFFLINE_REGISTRY}"
     fi
 
-    # Pre-pull images before kubeadm init
-    log_info "Pre-pulling Kubernetes images from ${IMAGE_REPOSITORY}..."
+    if [[ "$prepared_offline_runtime" != true ]]; then
+        log_info "Pre-pulling Kubernetes images from ${IMAGE_REPOSITORY}..."
+        local bootstrap_version pause_version
+        bootstrap_version="$(_k8s_bootstrap_version)" || return 1
+        kubeadm config images pull \
+            --kubernetes-version="${bootstrap_version}" \
+            --image-repository="${IMAGE_REPOSITORY}" \
+            2>&1 || log_warn "Some images may have failed to pull, continuing..."
 
-    local bootstrap_version
-    bootstrap_version="$(_k8s_bootstrap_version)" || return 1
-    kubeadm config images pull \
-        --kubernetes-version="${bootstrap_version}" \
-        --image-repository="${IMAGE_REPOSITORY}" \
-        2>&1 || log_warn "Some images may have failed to pull, continuing..."
+        log_info "Pre-pulling pause images with all versions..."
+        for pause_version in 3.6 3.9 3.10 3.10.0 3.10.1 3.10.2; do
+            log_info "Pulling pause:${pause_version}..."
+            crictl pull "${IMAGE_REPOSITORY}/pause:${pause_version}" 2>/dev/null || true
+            ctr -n k8s.io image tag "${IMAGE_REPOSITORY}/pause:${pause_version}" "registry.k8s.io/pause:${pause_version}" 2>/dev/null || true
+        done
+    fi
 
-    # Pre-pull pause image with all possible versions and tag them
-    log_info "Pre-pulling pause images with all versions..."
-    for pause_version in 3.6 3.9 3.10 3.10.0 3.10.1 3.10.2; do
-        log_info "Pulling pause:${pause_version}..."
-        crictl pull "${IMAGE_REPOSITORY}/pause:${pause_version}" 2>/dev/null || true
-        # Tag the image as registry.k8s.io version for kubeadm
-        ctr -n k8s.io image tag "${IMAGE_REPOSITORY}/pause:${pause_version}" "registry.k8s.io/pause:${pause_version}" 2>/dev/null || true
-    done
-    
-    # Create kubeadm config file to specify image repository
     log_info "Creating kubeadm configuration file..."
-    mkdir -p /tmp/kubeadm
+    mkdir -p /tmp/kubeadm || return 1
     write_kubeadm_config "${explicit_api_address}" > /tmp/kubeadm/config.yaml || return 1
-    
-    # Final CRI check before init
-    if ! crictl info &>/dev/null; then
+
+    if [[ "$prepared_offline_runtime" == true ]]; then
+        check_offline_kubeadm_images /tmp/kubeadm/config.yaml || return 1
+    elif ! crictl info &>/dev/null; then
         log_warn "CRI is not responding. Attempting to fix and restart containerd..."
         install_containerd
     fi
@@ -204,17 +262,22 @@ init_k8s_master() {
     log_info "Initializing the cluster..."
     # Initialize the cluster with config file
     local init_rc=0
+    local -a init_status
     set +e
     kubeadm init \
         --config=/tmp/kubeadm/config.yaml \
         --ignore-preflight-errors=NumCPU,Mem 2>&1 | tee /tmp/kubeadm-init.log
-    init_rc=$?
+    init_status=("${PIPESTATUS[@]}")
+    init_rc="${init_status[1]}"
+    if [[ "$prepared_offline_runtime" == true && "${init_status[0]}" != 0 ]]; then
+        init_rc="${init_status[0]}"
+    fi
     set -e
 
     if [[ ${init_rc} -ne 0 ]]; then
         log_error "kubeadm init failed (exit code: ${init_rc}). Check /tmp/kubeadm-init.log for details."
         # Check for common CRI error and provide automated fix hint
-        if grep -q "unknown service runtime.v1.RuntimeService" /tmp/kubeadm-init.log; then
+        if [[ "$prepared_offline_runtime" != true ]] && grep -q "unknown service runtime.v1.RuntimeService" /tmp/kubeadm-init.log; then
             log_warn "Detected CRI v1 API mismatch. This usually means containerd config is missing SystemdCgroup=true or not restarted."
             log_info "Attempting automated fix for containerd..."
             install_containerd
@@ -566,7 +629,7 @@ install_containerd() {
 
         log_info "✓ containerd is pre-installed"
         configure_containerd_runtime
-        return 0
+        return $?
     fi
 
     detect_package_manager
@@ -879,6 +942,12 @@ configure_containerd_runtime() {
     if [[ "${CONTAINERD_CN_MIRROR:-false}" == "true" ]]; then
         log_info "Configuring docker.io registry mirrors (CONTAINERD_CN_MIRROR=true)..."
         local certs_dir="/etc/containerd/certs.d/docker.io"
+        if [[ "${OFFLINE_MODE}" == "true" ]]; then
+            local mirror_hosts_dir
+            source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh" || return 1
+            mirror_hosts_dir="$(configure_containerd_registry_path /etc/containerd/config.toml)" || return 1
+            certs_dir="${mirror_hosts_dir%%:*}/docker.io"
+        fi
         mkdir -p "${certs_dir}"
         cat > "${certs_dir}/hosts.toml" <<'EOF'
 server = "https://registry-1.docker.io"
@@ -893,7 +962,7 @@ server = "https://registry-1.docker.io"
   capabilities = ["pull", "resolve"]
 EOF
         # 让 CRI 启用 certs.d(若 config.toml 未设 config_path 则注入)
-        if ! grep -q 'config_path = "/etc/containerd/certs.d"' /etc/containerd/config.toml; then
+        if [[ "${OFFLINE_MODE}" != "true" ]] && ! grep -q 'config_path = "/etc/containerd/certs.d"' /etc/containerd/config.toml; then
             sed -i 's|\(\[plugins."io.containerd.grpc.v1.cri".registry\]\)|\1\n        config_path = "/etc/containerd/certs.d"|' /etc/containerd/config.toml
         fi
         log_info "✓ docker.io mirrors written to ${certs_dir}/hosts.toml"
@@ -906,6 +975,7 @@ EOF
         }
         source "${SCRIPT_DIR}/scripts/lib/containerd_registry.sh"
         registry_hosts_dir="$(configure_containerd_registry_path /etc/containerd/config.toml)" || return 1
+        registry_hosts_dir="${registry_hosts_dir%%:*}"
         mkdir -p "${registry_hosts_dir}/${OFFLINE_REGISTRY}" || return 1
         if [[ ! -f "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" ]]; then
             cat > "${registry_hosts_dir}/${OFFLINE_REGISTRY}/hosts.toml" <<EOF

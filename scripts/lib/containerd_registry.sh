@@ -23,6 +23,10 @@ configure_containerd_registry_path() {
     else
         plugin='io.containerd.grpc.v1.cri'
     fi
+    if [[ "$(_containerd_registry_style "$config" "$plugin")" != hosts ]]; then
+        log_error "Cannot enable config_path in ${config} with legacy registry mirror or TLS settings. Use the existing registry configuration or migrate it to hosts.toml."
+        return 1
+    fi
     tmp="$(mktemp "${config}.XXXXXX")" || return 1
     if ! awk -v plugin="$plugin" '
         BEGIN { section = 0; found = 0; field = 0; path = "/etc/containerd/certs.d" }
@@ -60,6 +64,45 @@ configure_containerd_registry_path() {
     printf '%s\n' "$directory"
 }
 
+_containerd_registry_style() {
+    local reject_tls=0
+    if [[ "$2" == io.containerd.grpc.v1.cri ]]; then
+        reject_tls=1
+    fi
+    awk -v registry="[plugins.$2.registry" -v reject_tls="$reject_tls" '
+        /^[[:space:]]*\[/ {
+            section=$0; sub(/#.*/, "", section); gsub(/[[:space:]]/, "", section)
+            # Keep a quoted registry hostname separate from its TLS or auth subtable.
+            sub(/\.registry\.configs\."[^"]+"/, ".registry.configs.HOST", section)
+            sub(/\.registry\.configs\.\047[^\047]+\047/, ".registry.configs.HOST", section)
+            gsub(/[\047\042]/, "", section)
+            if (index(section, registry ".mirrors.") == 1) mirrors=1
+            if (index(section, registry ".configs.") == 1 && section ~ /\.tls\]$/) tls=1
+        }
+        section == registry "]" && /^[[:space:]]*config_path[[:space:]]*=/ {
+            value=$0; sub(/^[^=]*=/, "", value); sub(/#.*/, "", value)
+            gsub(/[\047\042[:space:]]/, "", value); if (value != "") path=1
+        }
+        section == registry "]" && /^[[:space:]]*mirrors[[:space:]]*=[[:space:]]*\{/ {
+            value=$0; sub(/^[^=]*=/, "", value); sub(/#.*/, "", value)
+            gsub(/[{}[:space:]]/, "", value); if (value != "") mirrors=1
+        }
+        section == registry ".mirrors]" && /^[[:space:]]*[^#[:space:]].*=/ { mirrors=1 }
+        ((section == registry "]" && /^[[:space:]]*configs[[:space:]]*=/) ||
+         section == registry ".configs]" ||
+         index(section, registry ".configs.") == 1) && /(^|[,{])[[:space:]]*["\047]?tls["\047]?[[:space:]]*=/ {
+            tls=1
+        }
+        END {
+            if (mirrors || tls) {
+                if (!path) { print "legacy"; exit }
+                if (mirrors || reject_tls) { print "mixed"; exit }
+            }
+            print "hosts"
+        }
+    ' "$1"
+}
+
 # Configure only the requested offline registry. Existing mirror and hosts
 # settings are retained. Containerd rejects mirrors combined with config_path.
 configure_offline_containerd_registry() (
@@ -72,14 +115,12 @@ configure_offline_containerd_registry() (
     else
         plugin='io.containerd.grpc.v1.cri'
     fi
-    legacy=$(awk -v plugin="$plugin" '
-        /^[[:space:]]*\[/ {
-            line=$0; gsub(/[\047\042[:space:]]/, "", line)
-            if (index(line, "[plugins." plugin ".registry.mirrors.") == 1) found=1
-        }
-        END { print found ? "true" : "false" }
-    ' "$config") || return 1
-    if [[ "$legacy" == true ]]; then
+    legacy=$(_containerd_registry_style "$config" "$plugin") || return 1
+    if [[ "$legacy" == mixed ]]; then
+        log_error "Containerd registry in ${config} mixes config_path with incompatible mirror or TLS settings; migrate those settings before retrying."
+        return 1
+    fi
+    if [[ "$legacy" == legacy ]]; then
         if grep -Fq "[plugins.\"${plugin}\".registry.mirrors.\"${registry}\"]" "$config"; then
             log_info "Existing containerd mirror for $registry retained."
             return 0
@@ -91,7 +132,7 @@ configure_offline_containerd_registry() (
         staged=$(mktemp) || return 1
         cp -p "$config" "$staged" || return 1
         path=$(configure_containerd_registry_path "$staged") || return 1
-        hosts_dir="$path/$registry"
+        hosts_dir="${path%%:*}/$registry"
         hosts_file="$hosts_dir/hosts.toml"
         mkdir -p "$hosts_dir" || return 1
         if [[ ! -f "$hosts_file" ]]; then
