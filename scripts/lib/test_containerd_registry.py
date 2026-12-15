@@ -30,6 +30,41 @@ class RegistryTest(unittest.TestCase):
         updated, _ = configure('version = 3\n[plugins."io.containerd.cri.v1.images"]\nsnapshotter = "overlayfs"\n')
         self.assertIn('[plugins."io.containerd.cri.v1.images".registry]', updated)
 
+    def test_legacy_registry_prevents_writing_config_path(self):
+        for setting in ('mirrors', 'configs', 'auths'):
+            with self.subTest(setting=setting), tempfile.TemporaryDirectory() as directory:
+                config = Path(directory) / 'config.toml'
+                original = ('[plugins."io.containerd.grpc.v1.cri".registry]\nconfig_path = ""\n'
+                            f'[plugins."io.containerd.grpc.v1.cri".registry.{setting}."old.test"]\n'
+                            'value = "keep"\n')
+                config.write_text(original)
+                result = subprocess.run(['bash', '-c', '''
+source "$1"
+log_error(){ printf '%s\\n' "$*" >&2; }
+configure_containerd_registry_path "$2"
+''', '_', str(SCRIPT), str(config)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('legacy registry', result.stderr)
+                self.assertEqual(config.read_text(), original)
+
+    def test_mixed_registry_fails_before_restart_even_when_mirror_exists(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory) / 'config.toml'
+            original = (f'[plugins."io.containerd.grpc.v1.cri".registry]\nconfig_path = "{directory}"\n'
+                        '[plugins."io.containerd.grpc.v1.cri".registry.mirrors."registry.test:5000"]\n'
+                        'endpoint = ["http://registry.test:5000"]\n')
+            config.write_text(original)
+            result = subprocess.run(['bash', '-c', '''
+source "$1"
+log_error(){ printf '%s\\n' "$*" >&2; }
+systemctl(){ echo UNEXPECTED_RESTART; }
+configure_offline_containerd_registry "$2" registry.test:5000
+''', '_', str(SCRIPT), str(config)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('mixes config_path', result.stderr)
+            self.assertNotIn('UNEXPECTED_RESTART', result.stdout)
+            self.assertEqual(config.read_text(), original)
+
     def test_cri_wait_retries_and_stops_at_limit(self):
         script = '''
 source "$1"
