@@ -23,6 +23,7 @@ CORE_SET_VALUES=()
 HELM_CHART_VERSION=""
 template="${root}/scripts/bkn-foundry.template.yaml"
 release_030="${root}/release-manifests/0.3.0/openbkn.yaml"
+release_022="${root}/release-manifests/0.2.2/openbkn.yaml"
 url_set='bknNotify.url=http://bkn-notify:8080'
 disabled_set='permissionRequest.disabled=true'
 
@@ -35,18 +36,22 @@ extra_sets() {
 }
 has() { grep -qxF -- "$2" <<<"$1"; }
 
-# 1. Composition: bkn-notify follows the migrator that creates its tables and
-#    precedes every release that publishes to it.
-CORE_VERSION_MANIFEST_FILE="${template}"
-names="$(_openbkn_release_names)"
+# 1. Composition: in the template and in the 0.3.0 release, bkn-notify follows
+#    the migrator that creates its tables and precedes every release that
+#    publishes to it.
 position() { grep -nxF -- "$1" <<<"${names}" | cut -d: -f1; }
-[[ -n "$(position bkn-notify)" ]] || fail 'template does not install bkn-notify'
-[[ "$(position core-data-migrator)" -lt "$(position bkn-notify)" ]] || fail 'bkn-notify installs before core-data-migrator'
-for publisher in "${_OPENBKN_NOTIFY_PUBLISHERS[@]}"; do
-    [[ -n "$(position "${publisher}")" ]] || fail "template lacks publisher ${publisher}"
-    [[ "$(position bkn-notify)" -lt "$(position "${publisher}")" ]] || fail "${publisher} installs before bkn-notify"
+for manifest in "${template}" "${release_030}"; do
+    CORE_VERSION_MANIFEST_FILE="${manifest}"
+    names="$(_openbkn_release_names)"
+    [[ -n "$(position bkn-notify)" ]] || fail "${manifest} does not install bkn-notify"
+    [[ "$(position core-data-migrator)" -lt "$(position bkn-notify)" ]] || fail "bkn-notify installs before core-data-migrator in ${manifest}"
+    for publisher in "${_OPENBKN_NOTIFY_PUBLISHERS[@]}"; do
+        [[ -n "$(position "${publisher}")" ]] || fail "${manifest} lacks publisher ${publisher}"
+        [[ "$(position bkn-notify)" -lt "$(position "${publisher}")" ]] || fail "${publisher} installs before bkn-notify in ${manifest}"
+    done
+    [[ "$(get_release_manifest_release_stage "${manifest}" bkn-foundry "" bkn-notify)" == main ]] || fail "bkn-notify is not a main-stage release in ${manifest}"
 done
-[[ "$(get_release_manifest_release_stage "${template}" bkn-foundry "" bkn-notify)" == main ]] || fail 'bkn-notify is not a main-stage release'
+CORE_VERSION_MANIFEST_FILE="${template}"
 
 # 2. With bkn-notify in the manifest, exactly the publishers get its address,
 #    and only agent-retrieval gets the community permission-request default.
@@ -64,15 +69,15 @@ for release in bkn-safe vega-backend bkn-backend bkn-agent; do
 done
 has "$(extra_sets agent-retrieval)" "--set ${disabled_set}" || fail 'agent-retrieval lacks the community default'
 
-# 3. A manifest without bkn-notify (0.3.0) gives no address: nothing would
+# 3. A manifest without bkn-notify (0.2.2) gives no address: nothing would
 #    answer it. The permission-request default does not depend on bkn-notify.
-CORE_VERSION_MANIFEST_FILE="${release_030}"
-_openbkn_release_names | grep -qxF bkn-notify && fail '0.3.0 manifest unexpectedly installs bkn-notify'
+CORE_VERSION_MANIFEST_FILE="${release_022}"
+_openbkn_release_names | grep -qxF bkn-notify && fail '0.2.2 manifest unexpectedly installs bkn-notify'
 for release in bkn-safe vega-backend agent-retrieval; do
     sets="$(extra_sets "${release}")"
     if grep -q 'bknNotify' <<<"${sets}"; then fail "${release} got bknNotify without bkn-notify installed"; fi
 done
-has "$(extra_sets agent-retrieval)" "--set ${disabled_set}" || fail 'agent-retrieval lacks the default under 0.3.0'
+has "$(extra_sets agent-retrieval)" "--set ${disabled_set}" || fail 'agent-retrieval lacks the default under 0.2.2'
 CORE_VERSION_MANIFEST_FILE="${template}"
 
 # 4. A custom address keeps its punctuation through Helm strvals.
@@ -120,7 +125,7 @@ for HELM_EXIT in 1 0; do
     INSTALLED='{not-json'
     skips vega-backend || fail "unreadable values (helm exit ${HELM_EXIT}) changed the skip decision"
 done
-CORE_VERSION_MANIFEST_FILE="${release_030}"
+CORE_VERSION_MANIFEST_FILE="${release_022}"
 INSTALLED='{}'
 skips vega-backend || fail 'vega-backend was reconciled under a manifest without bkn-notify'
 

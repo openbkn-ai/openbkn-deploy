@@ -12,6 +12,12 @@ releases:
     chart: core-data-migrator
     version: 0.3.0
     stage: pre
+  # In-app notifications. After core-data-migrator, which creates its tables,
+  # and before the services that publish to it (bkn-safe, vega-backend,
+  # agent-retrieval), so they start with BKN_NOTIFY_URL already answering.
+  bkn-notify:
+    chart: bkn-notify
+    version: 0.3.0
   bkn-safe:
     chart: bkn-safe
     version: 0.3.0
