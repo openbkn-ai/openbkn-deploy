@@ -603,6 +603,11 @@ main() {
                 if [[ "${OFFLINE_MODE}" == true && "${offline_infra_bootstrap:-false}" == true && "${existing_offline_cluster}" != true ]]; then
                     prepared_offline_runtime=true
                     check_prepared_offline_runtime || return 1
+                    install_kubernetes || return 1
+                    if ! helm version --short >/dev/null 2>&1; then
+                        log_error 'Offline infra requires a working Helm binary. Install Helm before initializing Kubernetes.'
+                        return 1
+                    fi
                 else
                     log_info "Pre-installing dependencies..."
                     detect_package_manager || return 1

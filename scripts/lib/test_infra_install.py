@@ -202,7 +202,16 @@ prepare_infra_install() { :; }
 check_prepared_offline_runtime() { echo validate-runtime; }
 install_containerd() { echo configure-runtime; }
 detect_package_manager() { :; }
-install_kubernetes() { :; }
+install_kubernetes() {
+    if [[ "$OFFLINE_MODE" == true ]]; then
+        echo validate-kubernetes
+        [[ "$FAILURE" != kubernetes ]]
+    fi
+}
+helm() {
+    if [[ "$FAILURE" == helm ]]; then return 1; fi
+    echo v3.0.0
+}
 install_helm() { :; }
 check_prerequisites() { :; }
 reconcile_openbkn_firewall() { :; }
@@ -222,12 +231,17 @@ main() {
 }
 main "$@"
 '''
-        for flags, expected, forbidden in ((['--offline'], 'validate-runtime\ninit:true', 'configure-runtime'),
-                                           ([], 'configure-runtime\ninit:false', 'validate-runtime')):
-            with self.subTest(flags=flags):
+        for flags, failure, expected, forbidden in (
+            (['--offline'], '', 'validate-runtime\nvalidate-kubernetes\ninit:true\ndata-services', 'configure-runtime'),
+            (['--offline'], 'kubernetes', 'validate-kubernetes', 'init:'),
+            (['--offline'], 'helm', 'requires a working Helm binary', 'init:'),
+            ([], '', 'configure-runtime\ninit:false\ndata-services', 'validate-runtime'),
+        ):
+            with self.subTest(flags=flags, failure=failure):
                 result = subprocess.run(['bash', '-c', script, '_', *flags, 'infra', 'install'],
                     capture_output=True, text=True, env={**os.environ, 'REPO': str(ROOT),
-                        'OFFLINE_MODE': 'false', 'ABSENT_ADMIN_CONF': str(self.path / 'absent.conf')})
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(expected + '\ndata-services', result.stdout)
+                        'OFFLINE_MODE': 'false', 'FAILURE': failure,
+                        'ABSENT_ADMIN_CONF': str(self.path / 'absent.conf')})
+                self.assertEqual(result.returncode == 0, not failure, result.stdout + result.stderr)
+                self.assertIn(expected, result.stdout + result.stderr)
                 self.assertNotIn(forbidden, result.stdout)

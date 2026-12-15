@@ -24,7 +24,7 @@ configure_containerd_registry_path() {
         plugin='io.containerd.grpc.v1.cri'
     fi
     if [[ "$(_containerd_registry_style "$config" "$plugin")" != hosts ]]; then
-        log_error "Cannot add config_path to ${config} while legacy registry mirrors/configs/auths are present. Use the existing registry configuration or migrate it to hosts.toml."
+        log_error "Cannot enable config_path in ${config} with legacy registry mirror or TLS settings. Use the existing registry configuration or migrate it to hosts.toml."
         return 1
     fi
     tmp="$(mktemp "${config}.XXXXXX")" || return 1
@@ -65,21 +65,41 @@ configure_containerd_registry_path() {
 }
 
 _containerd_registry_style() {
-    awk -v registry="[plugins.$2.registry" '
+    local reject_tls=0
+    if [[ "$2" == io.containerd.grpc.v1.cri ]]; then
+        reject_tls=1
+    fi
+    awk -v registry="[plugins.$2.registry" -v reject_tls="$reject_tls" '
         /^[[:space:]]*\[/ {
-            section=$0; sub(/#.*/, "", section); gsub(/[\047\042[:space:]]/, "", section)
+            section=$0; sub(/#.*/, "", section); gsub(/[[:space:]]/, "", section)
+            # Keep a quoted registry hostname separate from its TLS or auth subtable.
+            sub(/\.registry\.configs\."[^"]+"/, ".registry.configs.HOST", section)
+            sub(/\.registry\.configs\.\047[^\047]+\047/, ".registry.configs.HOST", section)
+            gsub(/[\047\042]/, "", section)
+            if (index(section, registry ".mirrors.") == 1) mirrors=1
+            if (index(section, registry ".configs.") == 1 && section ~ /\.tls\]$/) tls=1
         }
         section == registry "]" && /^[[:space:]]*config_path[[:space:]]*=/ {
             value=$0; sub(/^[^=]*=/, "", value); sub(/#.*/, "", value)
             gsub(/[\047\042[:space:]]/, "", value); if (value != "") path=1
         }
-        section == registry "]" && /^[[:space:]]*(mirrors|configs|auths)[[:space:]]*=[[:space:]]*\{/ {
+        section == registry "]" && /^[[:space:]]*mirrors[[:space:]]*=[[:space:]]*\{/ {
             value=$0; sub(/^[^=]*=/, "", value); sub(/#.*/, "", value)
-            gsub(/[{}[:space:]]/, "", value); if (value != "") legacy=1
+            gsub(/[{}[:space:]]/, "", value); if (value != "") mirrors=1
         }
-        (index(section, registry ".mirrors.") == 1 || index(section, registry ".configs.") == 1 ||
-         index(section, registry ".auths.") == 1) && /^[[:space:]]*[^#[:space:]].*=/ { legacy=1 }
-        END { print legacy ? (path ? "mixed" : "legacy") : "hosts" }
+        section == registry ".mirrors]" && /^[[:space:]]*[^#[:space:]].*=/ { mirrors=1 }
+        ((section == registry "]" && /^[[:space:]]*configs[[:space:]]*=/) ||
+         section == registry ".configs]" ||
+         index(section, registry ".configs.") == 1) && /(^|[,{])[[:space:]]*["\047]?tls["\047]?[[:space:]]*=/ {
+            tls=1
+        }
+        END {
+            if (mirrors || tls) {
+                if (!path) { print "legacy"; exit }
+                if (mirrors || reject_tls) { print "mixed"; exit }
+            }
+            print "hosts"
+        }
     ' "$1"
 }
 
@@ -97,7 +117,7 @@ configure_offline_containerd_registry() (
     fi
     legacy=$(_containerd_registry_style "$config" "$plugin") || return 1
     if [[ "$legacy" == mixed ]]; then
-        log_error "Containerd registry in ${config} mixes config_path with legacy mirrors/configs/auths; migrate the legacy settings before retrying."
+        log_error "Containerd registry in ${config} mixes config_path with incompatible mirror or TLS settings; migrate those settings before retrying."
         return 1
     fi
     if [[ "$legacy" == legacy ]]; then
