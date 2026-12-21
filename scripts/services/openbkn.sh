@@ -1915,6 +1915,38 @@ sys.exit(0)
 ' "${expected[@]}" <<<"${values}"
 }
 
+_openbkn_commerce_digest() {
+    [[ "${OFFLINE_MODE:-false}" != true && "${OPENBKN_COMMERCE_ADMIN_ENABLED:-true}" == true ]] || return 0
+    if [[ -n "${OPENBKN_COMMERCE_ADMIN_DIGEST:-}" ]]; then
+        [[ "$OPENBKN_COMMERCE_ADMIN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+        printf '%s' "$OPENBKN_COMMERCE_ADMIN_DIGEST"
+    elif [[ -n "${CORE_VERSION_MANIFEST_FILE:-}" ]]; then
+        manifest_commerce_admin_digest "$CORE_VERSION_MANIFEST_FILE"
+    fi
+}
+
+_openbkn_install_commerce() {
+    local namespace="$1" version="$2" digest chart settings
+    digest="$(_openbkn_commerce_digest)" || return 1
+    [[ -n "$digest" && -n "$version" ]] || return 0
+    chart="$(build_chart_ref "$HELM_CHART_REPO_NAME" bkn-commerce-admin)" || return 1
+    # Use only the effective registry, pull references and Secret name, never Studio credentials.
+    settings="$(helm get values bkn-sample-studio -n "$namespace" --all -o json | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+if v.get("commerceAdmin", {}).get("enabled"):
+    ingress = v.get("ingress", {})
+    print(json.dumps({"image": {"registry": v["image"]["registry"]},
+                      "ingress": {"enabled": ingress.get("enabled", True) and not v["commerceAdmin"].get("uiOrigin"),
+                                  "ingressClass": ingress.get("ingressClass", "class-443")},
+                      "imagePullSecrets": v.get("imagePullSecrets", []),
+                      "sampleDatabase": {"existingSecret": v["sampleDatabase"].get("existingSecret", "")}}))
+')" || return 1
+    [[ -n "$settings" ]] || return 0
+    helm upgrade --install bkn-commerce-admin "$chart" -n "$namespace" --version "$version" \
+        -f - --set-string "image.digest=$digest" --wait --timeout 60s <<< "$settings"
+}
+
 _openbkn_release_extra_sets() {
     local release_name="$1"
     local namespace="${2:-${CORE_NAMESPACE}}"
@@ -1942,6 +1974,12 @@ _openbkn_release_extra_sets() {
             CORE_RELEASE_EXTRA_SETS+=("namespace=${namespace}")
         fi
     elif [[ "${release_name}" == "bkn-sample-studio" ]]; then
+        if [[ -n "$(_openbkn_commerce_digest)" ]]; then
+            CORE_RELEASE_EXTRA_SETS+=("commerceAdmin.enabled=true")
+            if [[ "${OPENBKN_COMMERCE_UI_ORIGIN:-}" =~ ^https://[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]]; then
+                CORE_RELEASE_EXTRA_SET_STRINGS+=("commerceAdmin.uiOrigin=$OPENBKN_COMMERCE_UI_ORIGIN")
+            fi
+        fi
         # Use the product MariaDB distribution for the shared sample server,
         # preserving offline registry selection instead of pulling a new source.
         local sample_database_image sample_database_registry
@@ -2741,13 +2779,16 @@ _install_openbkn_impl() {
         fi
     fi
 
-    local release_version
+    local release_version commerce_version=""
     for release_name in "${release_names[@]}"; do
         release_version="$(_openbkn_resolve_release_version "${release_name}")"
         if [[ "${use_local}" == "true" ]]; then
             _install_openbkn_release_local "${release_name}" "${charts_dir}" "${namespace}" || return 1
         else
             _install_openbkn_release_repo "${release_name}" "${namespace}" "${HELM_CHART_REPO_NAME}" "${release_version}" || return 1
+            if [[ "$release_name" == bkn-sample-studio ]]; then
+                commerce_version="$release_version"
+            fi
         fi
     done
 
@@ -2780,6 +2821,11 @@ _install_openbkn_impl() {
     # the platform install result. Also runs when chart upgrades were skipped.
     source "${SCRIPT_DIR}/scripts/lib/oss_storage.sh"
     oss_provision_default_storage "${namespace}"
+
+    if [[ -n "$commerce_version" ]]; then
+        _openbkn_install_commerce "$namespace" "$commerce_version" ||
+            log_warn "Optional bkn-commerce-admin unavailable. Other services are unaffected."
+    fi
 
     local _host _port _scheme
     _host="$(_read_access_address_field "host" 2>/dev/null || true)"
