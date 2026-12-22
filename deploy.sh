@@ -71,6 +71,7 @@ usage() {
     echo "  opensearch set-memory <size> Set JVM heap; request is calculated automatically (1Gi|2Gi|4Gi|8Gi|16Gi)"
     echo "  opensearch uninstall          Uninstall OpenSearch (optionally purge PVC)"
     echo "  ingress-nginx install         Install ingress-nginx-controller"
+    echo "  ingress-nginx upgrade         Upgrade ingress-nginx-controller"
     echo "  ingress-nginx uninstall       Uninstall ingress-nginx-controller"
     echo "  openbkn install              Install OpenBKN services; auto-installs K8s/data services if missing"
     echo "  openbkn download             Download/update OpenBKN charts into .tmp/charts"
@@ -107,6 +108,7 @@ usage() {
     echo "  $0 opensearch uninstall       # Uninstall OpenSearch"
     echo "  OPENSEARCH_PURGE_PVC=true $0 opensearch uninstall  # Uninstall OpenSearch and delete PVC (data loss!)"
     echo "  $0 ingress-nginx install      # Install ingress-nginx-controller"
+    echo "  $0 ingress-nginx upgrade      # Reconcile the installed controller with current settings"
     echo "  $0 ingress-nginx uninstall    # Uninstall ingress-nginx-controller"
     echo "  $0 config generate            # Generate/update ~/.openbkn-ai/config.yaml"
     echo "                                Console admin initial password: prompted on first openbkn install (Enter = random);"
@@ -721,9 +723,12 @@ main() {
     # Handle ingress-nginx module
     if [[ "${module}" == "ingress-nginx" ]]; then
         case "${action}" in
-            install|init)
+            install|init|upgrade)
                 check_root
-                install_ingress_nginx
+                if [[ "${action}" == "upgrade" ]]; then
+                    FORCE_UPGRADE="true"
+                fi
+                install_ingress_nginx || return 1
                 ;;
             uninstall)
                 check_root

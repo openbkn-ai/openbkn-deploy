@@ -52,6 +52,9 @@ mac_cluster_up() {
         mac_log_info "Namespace 'ingress-nginx' already exists; skipping ingress install."
     fi
 
+    kubectl -n ingress-nginx patch configmap ingress-nginx-controller \
+        --type merge -p '{"data":{"use-http2":"false"}}' || return 1
+
     # Do not use `kubectl wait pod --selector=...` here: if no controller pod exists yet (common
     # right after apply, e.g. while admission jobs run or RS creates pods), many kubectl versions
     # fail immediately with "no matching resources found". Rollout status waits on the Deployment.
