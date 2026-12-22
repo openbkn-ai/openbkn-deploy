@@ -169,6 +169,11 @@ install_ingress_nginx() {
         --wait --timeout=600s
     )
 
+    # Preserve operator-supplied values when reconciling an existing release.
+    if helm status ingress-nginx -n ingress-nginx >/dev/null 2>&1; then
+        helm_args+=(--reuse-values)
+    fi
+
     if [[ "${INGRESS_NGINX_ADMISSION_WEBHOOKS_ENABLED}" != "true" ]]; then
         helm_args+=(
             --set controller.admissionWebhooks.enabled=false
