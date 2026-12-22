@@ -397,7 +397,7 @@ kubectl get pods -A
 ```
 
 离线环境请在重新发布 install-status 前带上 `--offline`，并先同步最新镜像（包括
-`openbkn-ai/library/nginx:1.27-alpine`）：
+`openbkn-ai/library/nginx:1.30.9-alpine`）：
 
 ```bash
 ./scripts/sync-k8s-images.sh <offline-registry>

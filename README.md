@@ -408,7 +408,7 @@ section (probed via the apiserver service proxy: `/health/ready` → `/api/v1/he
 ```
 
 For an offline environment, sync the latest images (including
-`openbkn-ai/library/nginx:1.27-alpine`) before republishing the endpoint, and
+`openbkn-ai/library/nginx:1.30.9-alpine`) before republishing the endpoint, and
 pass the offline flag to `publish-status`:
 
 ```bash

@@ -48,7 +48,7 @@ offline_images="$(resolve_images true)"
 assert_eq "offline-kubectl" "$(sed -n '1p' <<<"${offline_images}")" \
     "registry.test:5000/openbkn-ai/portainer/kubectl-shell:latest"
 assert_eq "offline-nginx" "$(sed -n '2p' <<<"${offline_images}")" \
-    "registry.test:5000/openbkn-ai/library/nginx:1.27-alpine"
+    "registry.test:5000/openbkn-ai/library/nginx:1.30.9-alpine"
 assert_eq "offline-python" "$(sed -n '3p' <<<"${offline_images}")" \
     "registry.test:5000/openbkn-ai/library/python:3.12-alpine"
 
@@ -56,7 +56,7 @@ online_images="$(resolve_images false)"
 assert_eq "online-kubectl" "$(sed -n '1p' <<<"${online_images}")" \
     "swr.cn-east-3.myhuaweicloud.com/openbkn-ai/portainer/kubectl-shell:latest"
 assert_eq "online-nginx" "$(sed -n '2p' <<<"${online_images}")" \
-    "swr.cn-east-3.myhuaweicloud.com/openbkn-ai/library/nginx:1.27-alpine"
+    "swr.cn-east-3.myhuaweicloud.com/openbkn-ai/library/nginx:1.30.9-alpine"
 assert_eq "online-python" "$(sed -n '3p' <<<"${online_images}")" \
     "swr.cn-east-3.myhuaweicloud.com/openbkn-ai/library/python:3.12-alpine"
 
