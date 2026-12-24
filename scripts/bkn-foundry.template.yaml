@@ -59,6 +59,8 @@ releases:
   bkn-sample-studio:
     chart: bkn-sample-studio
     version: main
+    # Pinned linux/amd64 + linux/arm64 index. Copy this field into the next release lock.
+    commerceAdminDigest: sha256:39f4349ef8b56c6364f487bb92c110def95cc1133af98f290712c6255029bd82
   bkn-studio:
     chart: bkn-studio
     version: main
