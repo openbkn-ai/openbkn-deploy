@@ -1916,7 +1916,6 @@ sys.exit(0)
 }
 
 _openbkn_commerce_digest() {
-    [[ "${OFFLINE_MODE:-false}" != true && "${OPENBKN_COMMERCE_ADMIN_ENABLED:-true}" == true ]] || return 0
     if [[ -n "${OPENBKN_COMMERCE_ADMIN_DIGEST:-}" ]]; then
         [[ "$OPENBKN_COMMERCE_ADMIN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
         printf '%s' "$OPENBKN_COMMERCE_ADMIN_DIGEST"
@@ -1925,11 +1924,30 @@ _openbkn_commerce_digest() {
     fi
 }
 
+_openbkn_local_commerce_chart() {
+    local dir="$1" version="$2" chart=""
+    if [[ -n "$version" ]]; then
+        chart="$(find_cached_chart_tgz_by_version "$dir" bkn-commerce-admin "$version" || true)"
+    fi
+    if [[ -n "$chart" ]]; then
+        printf '%s' "$chart"
+    else
+        _openbkn_find_local_chart "$dir" bkn-commerce-admin
+    fi
+}
+
 _openbkn_install_commerce() {
-    local namespace="$1" version="$2" digest chart settings
+    local namespace="$1" version="$2" chart="${3:-}" digest settings
+    local -a options=()
+    [[ "${OPENBKN_COMMERCE_ADMIN_ENABLED:-true}" == true ]] || return 0
     digest="$(_openbkn_commerce_digest)" || return 1
-    [[ -n "$digest" && -n "$version" ]] || return 0
-    chart="$(build_chart_ref "$HELM_CHART_REPO_NAME" bkn-commerce-admin)" || return 1
+    if [[ -z "$chart" ]]; then
+        [[ "${OFFLINE_MODE:-false}" != true && -n "$digest" && -n "$version" ]] || return 0
+        chart="$(build_chart_ref "$HELM_CHART_REPO_NAME" bkn-commerce-admin)" || return 1
+        options+=(--version "$version")
+    fi
+    # A local package can use its bundled image pin without a release manifest.
+    [[ -z "$digest" ]] || options+=(--set-string "image.digest=$digest")
     # Use only the effective registry, pull references and Secret name, never Studio credentials.
     settings="$(helm get values bkn-sample-studio -n "$namespace" --all -o json | python3 -c '
 import json, sys
@@ -1943,8 +1961,8 @@ if v.get("commerceAdmin", {}).get("enabled"):
                       "sampleDatabase": {"existingSecret": v["sampleDatabase"].get("existingSecret", "")}}))
 ')" || return 1
     [[ -n "$settings" ]] || return 0
-    helm upgrade --install bkn-commerce-admin "$chart" -n "$namespace" --version "$version" \
-        -f - --set-string "image.digest=$digest" --wait --timeout 60s <<< "$settings"
+    helm upgrade --install bkn-commerce-admin "$chart" -n "$namespace" "${options[@]}" \
+        -f - --wait --timeout 60s <<< "$settings"
 }
 
 _openbkn_release_extra_sets() {
@@ -1974,7 +1992,15 @@ _openbkn_release_extra_sets() {
             CORE_RELEASE_EXTRA_SETS+=("namespace=${namespace}")
         fi
     elif [[ "${release_name}" == "bkn-sample-studio" ]]; then
-        if [[ -n "$(_openbkn_commerce_digest)" ]]; then
+        # Local installs pass the archive path (empty when unavailable).
+        local commerce_source="${3-repo}"
+        if [[ "$commerce_source" == repo ]]; then
+            commerce_source=""
+            if [[ "${OFFLINE_MODE:-false}" != true ]]; then
+                commerce_source="$(_openbkn_commerce_digest)" || commerce_source=""
+            fi
+        fi
+        if [[ "${OPENBKN_COMMERCE_ADMIN_ENABLED:-true}" == true && -n "$commerce_source" ]]; then
             CORE_RELEASE_EXTRA_SETS+=("commerceAdmin.enabled=true")
             if [[ "${OPENBKN_COMMERCE_UI_ORIGIN:-}" =~ ^https://[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?$ ]]; then
                 CORE_RELEASE_EXTRA_SET_STRINGS+=("commerceAdmin.uiOrigin=$OPENBKN_COMMERCE_UI_ORIGIN")
@@ -2326,7 +2352,8 @@ _install_openbkn_release_local() {
 
     # Per-release values first, then all --set values (so explicit --set wins)
     local set_value
-    _openbkn_release_extra_sets "${release_name}" "${namespace}"
+    local commerce_archive="${5:-}"
+    _openbkn_release_extra_sets "${release_name}" "${namespace}" "$commerce_archive"
     for set_value in "${CORE_RELEASE_EXTRA_SETS[@]}"; do
         helm_args+=("--set" "${set_value}")
     done
@@ -2779,11 +2806,15 @@ _install_openbkn_impl() {
         fi
     fi
 
-    local release_version commerce_version=""
+    local release_version commerce_version="" commerce_chart=""
     for release_name in "${release_names[@]}"; do
         release_version="$(_openbkn_resolve_release_version "${release_name}")"
         if [[ "${use_local}" == "true" ]]; then
-            _install_openbkn_release_local "${release_name}" "${charts_dir}" "${namespace}" || return 1
+            if [[ "$release_name" == bkn-sample-studio && "${OPENBKN_COMMERCE_ADMIN_ENABLED:-true}" == true ]]; then
+                commerce_chart="$(_openbkn_local_commerce_chart "$charts_dir" "$release_version")" || commerce_chart=""
+                [[ -n "$commerce_chart" ]] || log_warn "Optional bkn-commerce-admin Chart missing from $charts_dir; skipping."
+            fi
+            _install_openbkn_release_local "${release_name}" "${charts_dir}" "${namespace}" apply "$commerce_chart" || return 1
         else
             _install_openbkn_release_repo "${release_name}" "${namespace}" "${HELM_CHART_REPO_NAME}" "${release_version}" || return 1
             if [[ "$release_name" == bkn-sample-studio ]]; then
@@ -2822,8 +2853,8 @@ _install_openbkn_impl() {
     source "${SCRIPT_DIR}/scripts/lib/oss_storage.sh"
     oss_provision_default_storage "${namespace}"
 
-    if [[ -n "$commerce_version" ]]; then
-        _openbkn_install_commerce "$namespace" "$commerce_version" ||
+    if [[ -n "$commerce_version" || -n "$commerce_chart" ]]; then
+        _openbkn_install_commerce "$namespace" "$commerce_version" "$commerce_chart" ||
             log_warn "Optional bkn-commerce-admin unavailable. Other services are unaffected."
     fi
 
