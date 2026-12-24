@@ -43,4 +43,38 @@ out=$(CORE_VERSION_MANIFEST_FILE='' _openbkn_install_commerce demo "" "$archive"
 [[ -z "$(OPENBKN_COMMERCE_ADMIN_ENABLED=false _openbkn_install_commerce demo "" "$archive")" ]]
 helm_status=1
 if _openbkn_install_commerce demo 0.3.1 >/dev/null; then exit 1; fi
+
+# Record the real uninstall order without touching a cluster.
+_openbkn_resolve_target_namespace() { echo demo; }
+_openbkn_require_version_manifest() { [[ "$manifest" == true ]]; }
+get_release_manifest_release_names() { printf '%s\n' core bkn-sample-studio; }
+kubectl() { :; }
+bkn_delete_jobs_name_match_ere_in_ns() { :; }
+log_info() { :; }
+log_warn() { echo "$*" >&2; }
+helm() {
+    case "$*" in
+        "list --all -n demo --filter ^bkn-commerce-admin$ -o json") echo "$inventory" ;;
+        "list -q -n demo") printf '%s\n' core bkn-commerce-admin bkn-sample-studio ;;
+        "uninstall bkn-commerce-admin -n demo") echo commerce >&3; return "$commerce_status" ;;
+        "uninstall bkn-sample-studio -n demo") echo studio >&3 ;;
+        "uninstall core -n demo") echo core >&3 ;;
+        *) echo "Unexpected helm arguments: $*" >&2; return 1 ;;
+    esac
+}
+inventory='[{"name":"bkn-commerce-admin","chart":"bkn-commerce-admin-0.3.1","status":"deployed"}]'
+commerce_status=0
+OPENBKN_COMMERCE_ADMIN_ENABLED=false
+for manifest in true false; do
+    out=$(uninstall_openbkn 3>&1)
+    [[ "$out" == $'commerce\nstudio\ncore' ]]
+done
+manifest=true
+commerce_status=1
+out=$(uninstall_openbkn 3>&1 2>&1)
+[[ "$out" == *"bkn-commerce-admin uninstall skipped"*$'studio\ncore'* ]]
+for inventory in '[]' '[{"name":"bkn-commerce-admin","chart":"other-1.0.0","status":"deployed"}]'; do
+    out=$(uninstall_openbkn 3>&1)
+    [[ "$out" == $'studio\ncore' ]]
+done
 echo "Optional commerce release tests passed"

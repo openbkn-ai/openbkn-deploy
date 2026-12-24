@@ -2962,6 +2962,16 @@ _openbkn_uninstall_retired_releases() {
     done
 }
 
+_openbkn_uninstall_release() {
+    local release_name="$1" namespace="$2" helm_err
+    log_info "Uninstalling ${release_name}..."
+    if helm_err=$(helm uninstall "${release_name}" -n "${namespace}" 2>&1); then
+        log_info "✓ ${release_name} uninstalled"
+    else
+        log_warn "⚠ ${release_name} uninstall skipped: ${helm_err}"
+    fi
+}
+
 # Uninstall BKN Foundry services
 uninstall_openbkn() {
     log_info "Uninstalling BKN Foundry services..."
@@ -2972,16 +2982,24 @@ uninstall_openbkn() {
 
     local -a release_names=()
     bkn_mapfile_compat release_names _openbkn_release_names_or_installed "${namespace}"
+    # Commerce is installed outside the manifest and depends on Studio's database.
+    local commerce_chart i
+    if ! commerce_chart=$(helm list --all -n "${namespace}" --filter '^bkn-commerce-admin$' -o json |
+        python3 -c 'import json, sys
+for release in json.load(sys.stdin) or []:
+    if release["name"] == "bkn-commerce-admin" and release["status"] != "uninstalled":
+        print(release["chart"])'); then
+        log_warn "Could not check bkn-commerce-admin in ${namespace}; manual cleanup may be needed."
+    elif [[ "${commerce_chart}" == bkn-commerce-admin-[0-9]* ]]; then
+        _openbkn_uninstall_release bkn-commerce-admin "${namespace}"
+    elif [[ -n "${commerce_chart}" ]]; then
+        log_warn "Skipping bkn-commerce-admin with unexpected Chart: ${commerce_chart}"
+    fi
+
     for ((i=${#release_names[@]}-1; i>=0; i--)); do
-        local release_name="${release_names[$i]}"
-        log_info "Uninstalling ${release_name}..."
-        local helm_err
-        if helm_err=$(helm uninstall "${release_name}" -n "${namespace}" 2>&1); then
-            log_info "✓ ${release_name} uninstalled"
-        else
-            # Do not confuse "wrong namespace / no Helm metadata" with a silent no-op:
-            log_warn "⚠ ${release_name} uninstall skipped: ${helm_err}"
-        fi
+        # The helm list fallback may already include the optional release.
+        [[ "${release_names[$i]}" == bkn-commerce-admin ]] && continue
+        _openbkn_uninstall_release "${release_names[$i]}" "${namespace}"
     done
 
     # Clean up sandbox session pods created at runtime by sandbox-control-plane.
