@@ -397,7 +397,7 @@ kubectl get pods -A
 ```
 
 离线环境请在重新发布 install-status 前带上 `--offline`，并先同步最新镜像（包括
-`openbkn-ai/library/nginx:1.27-alpine`）：
+`openbkn-ai/library/nginx:1.30.9-alpine`）：
 
 ```bash
 ./scripts/sync-k8s-images.sh <offline-registry>
@@ -729,7 +729,7 @@ bash deploy.sh --offline=registry.openbkn.ai:5000 minio install
 已有单节点 kubeadm 集群可在维护窗口执行 `sudo bash deploy.sh --offline k8s init` 切换 Kubernetes 镜像。使用 `--offline=主机:端口` 可指定其他内网仓库。执行前把当前版本对应的控制面、CoreDNS、kube-proxy、pause、Flannel、本地存储和 ingress-nginx 控制器镜像准备到本节点的 CRI 镜像库。脚本检查所有待切换镜像，再逐个更新组件。已经使用目标仓库时直接跳过，不创建备份。镜像标签保持原样，控制面切换期间 API 可能短暂中断。备份路径会打印到终端。
 
 
-离线模式会为 containerd 1.x/2.x 启用对应 CRI 插件的仓库 hosts 目录，保留已有 hosts.toml 和自定义目录。新建的仓库配置默认使用 HTTP；HTTPS 仓库可设置 `OFFLINE_REGISTRY_SCHEME=https`，证书及认证需提前准备。在线模式不应用这项离线仓库配置。
+全新集群的 `infra install` 要求 containerd 已运行，默认运行时启用 systemd cgroup，sandbox 镜像来自目标内网仓库。使用平台离线包时，先执行 `sudo bash ./install-deps-and-upload.sh --prepare-kubeadm-runtime`。安装器通过 CRI 校验本机 kubeadm 所需的精确镜像，再运行 `kubeadm init`。如 containerd 服务使用非默认配置文件，准备阶段用 `--containerd-config` 指定，安装阶段通过 `CONTAINERD_CONFIG` 传入同一路径。已有集群的离线镜像迁移继续复用原有仓库配置，HTTPS 仓库可设置 `OFFLINE_REGISTRY_SCHEME=https`。
 
 
 在线安装仍使用 `bash deploy.sh infra install`。离线模式将全局 `--offline` 放在模块名前，默认使用仓库自带的 `charts/`；如需其他 Chart，可指定 `--charts_dir`：

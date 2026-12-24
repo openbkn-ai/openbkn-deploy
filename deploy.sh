@@ -71,6 +71,7 @@ usage() {
     echo "  opensearch set-memory <size> Set JVM heap; request is calculated automatically (1Gi|2Gi|4Gi|8Gi|16Gi)"
     echo "  opensearch uninstall          Uninstall OpenSearch (optionally purge PVC)"
     echo "  ingress-nginx install         Install ingress-nginx-controller"
+    echo "  ingress-nginx upgrade         Upgrade ingress-nginx-controller"
     echo "  ingress-nginx uninstall       Uninstall ingress-nginx-controller"
     echo "  openbkn install              Install OpenBKN services; auto-installs K8s/data services if missing"
     echo "  openbkn download             Download/update OpenBKN charts into .tmp/charts"
@@ -107,6 +108,7 @@ usage() {
     echo "  $0 opensearch uninstall       # Uninstall OpenSearch"
     echo "  OPENSEARCH_PURGE_PVC=true $0 opensearch uninstall  # Uninstall OpenSearch and delete PVC (data loss!)"
     echo "  $0 ingress-nginx install      # Install ingress-nginx-controller"
+    echo "  $0 ingress-nginx upgrade      # Reconcile the installed controller with current settings"
     echo "  $0 ingress-nginx uninstall    # Uninstall ingress-nginx-controller"
     echo "  $0 config generate            # Generate/update ~/.openbkn-ai/config.yaml"
     echo "                                Console admin initial password: prompted on first openbkn install (Enter = random);"
@@ -599,19 +601,28 @@ main() {
                     switch_existing_k8s_offline_images || return 1
                     existing_offline_cluster=true
                 fi
-                # Pre-install dependencies (containerd, k8s, helm) before k8s init
-                log_info "Pre-installing dependencies..."
-                detect_package_manager || return 1
-                install_kubernetes || return 1
-                if [[ "${existing_offline_cluster}" != true ]]; then
-                    install_containerd || return 1
+                local prepared_offline_runtime=false OFFLINE_SANDBOX_IMAGE
+                if [[ "${OFFLINE_MODE}" == true && "${offline_infra_bootstrap:-false}" == true && "${existing_offline_cluster}" != true ]]; then
+                    prepared_offline_runtime=true
+                    check_prepared_offline_runtime || return 1
+                    install_kubernetes || return 1
+                    if ! helm version --short >/dev/null 2>&1; then
+                        log_error 'Offline infra requires a working Helm binary. Install Helm before initializing Kubernetes.'
+                        return 1
+                    fi
+                else
+                    log_info "Pre-installing dependencies..."
+                    detect_package_manager || return 1
+                    install_kubernetes || return 1
+                    if [[ "${existing_offline_cluster}" != true ]]; then
+                        install_containerd || return 1
+                    fi
+                    install_helm || return 1
+                    check_prerequisites || return 1
                 fi
-                install_helm || return 1
-                
-                check_prerequisites || return 1
                 reconcile_openbkn_firewall api || return 1
                 if [[ "${existing_offline_cluster}" != true ]]; then
-                    init_k8s_master || return 1
+                    init_k8s_master "${prepared_offline_runtime}" || return 1
                 fi
                 allow_master_scheduling || return 1
                 install_cni || return 1
@@ -712,9 +723,12 @@ main() {
     # Handle ingress-nginx module
     if [[ "${module}" == "ingress-nginx" ]]; then
         case "${action}" in
-            install|init)
+            install|init|upgrade)
                 check_root
-                install_ingress_nginx
+                if [[ "${action}" == "upgrade" ]]; then
+                    FORCE_UPGRADE="true"
+                fi
+                install_ingress_nginx || return 1
                 ;;
             uninstall)
                 check_root
@@ -852,6 +866,7 @@ main() {
         case "${action}" in
             install|init)
                 prepare_infra_install "$@" || return 1
+                local offline_infra_bootstrap="${OFFLINE_MODE}"
                 log_info "=========================================="
                 log_info "  Deploying Infrastructure (K8s + Data Services)"
                 log_info "=========================================="

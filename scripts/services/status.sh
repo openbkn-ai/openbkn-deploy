@@ -51,9 +51,9 @@ _status_resolve_images() {
     if [[ -n "${INSTALL_STATUS_NGINX_IMAGE_OVERRIDE}" ]]; then
         INSTALL_STATUS_NGINX_IMAGE="${INSTALL_STATUS_NGINX_IMAGE_OVERRIDE}"
     elif [[ "${OFFLINE_MODE:-false}" == "true" ]]; then
-        INSTALL_STATUS_NGINX_IMAGE="${offline_registry}/openbkn-ai/library/nginx:1.27-alpine"
+        INSTALL_STATUS_NGINX_IMAGE="${offline_registry}/openbkn-ai/library/nginx:1.30.9-alpine"
     else
-        INSTALL_STATUS_NGINX_IMAGE="swr.cn-east-3.myhuaweicloud.com/openbkn-ai/library/nginx:1.27-alpine"
+        INSTALL_STATUS_NGINX_IMAGE="swr.cn-east-3.myhuaweicloud.com/openbkn-ai/library/nginx:1.30.9-alpine"
     fi
 
     if [[ -n "${INSTALL_STATUS_PYTHON_IMAGE_OVERRIDE}" ]]; then

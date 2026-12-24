@@ -408,7 +408,7 @@ section (probed via the apiserver service proxy: `/health/ready` → `/api/v1/he
 ```
 
 For an offline environment, sync the latest images (including
-`openbkn-ai/library/nginx:1.27-alpine`) before republishing the endpoint, and
+`openbkn-ai/library/nginx:1.30.9-alpine`) before republishing the endpoint, and
 pass the offline flag to `publish-status`:
 
 ```bash
@@ -834,7 +834,7 @@ After community application installation, existing OSS provisioning creates/reus
 Community-to-commercial upgrades reuse existing infrastructure without automatically migrating its image references or modifying control-plane static Pod manifests. Fresh offline installations continue to use the selected offline image registry. Existing public images are not automatically imported into the internal registry; fully disconnected operation requires separately preparing images and a migration plan.
 
 
-Offline mode enables the registry hosts directory for the containerd 1.x/2.x CRI plugin, preserving existing hosts.toml files and custom directories. Newly created registry entries use HTTP by default; set `OFFLINE_REGISTRY_SCHEME=https` for HTTPS and prepare certificates and authentication beforehand. Online mode does not apply this offline registry configuration.
+For a fresh kubeadm cluster, first run `sudo bash ./install-deps-and-upload.sh --prepare-kubeadm-runtime` from the offline package. Offline `infra install` checks the existing containerd runtime, systemd cgroups, and the sandbox image in the internal registry. It also checks the local Kubernetes tools, CNI plugin, and Helm, then pulls the required images through CRI before running `kubeadm init`. For a custom containerd configuration file, pass its path as `--containerd-config` during preparation and as `CONTAINERD_CONFIG` during installation. Existing clusters reuse their registry configuration for offline image migration. Newly created registry entries use HTTP by default. Set `OFFLINE_REGISTRY_SCHEME=https` for HTTPS and prepare certificates and authentication beforehand.
 
 
 The existing online command remains `bash deploy.sh infra install`. Use the same global offline flag as application installation:

@@ -39,6 +39,12 @@ _ingress_nginx_release_needs_upgrade() {
     local current_service_type=""
     local current_host_network=""
     local current_webhook_exists="false"
+    local current_use_http2=""
+
+    current_use_http2="$(kubectl -n ingress-nginx get configmap ingress-nginx-controller -o jsonpath='{.data.use-http2}' 2>/dev/null || true)"
+    if [[ "${current_use_http2}" != "false" ]]; then
+        return 0
+    fi
 
     current_image="$(kubectl -n ingress-nginx get deploy ingress-nginx-controller -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
     if kubectl get validatingwebhookconfiguration ingress-nginx-admission >/dev/null 2>&1; then
@@ -105,7 +111,7 @@ install_ingress_nginx() {
     if helm status ingress-nginx -n ingress-nginx >/dev/null 2>&1; then
         if kubectl -n ingress-nginx rollout status deployment/ingress-nginx-controller --timeout=3s >/dev/null 2>&1; then
             if [[ "${FORCE_UPGRADE}" != "true" ]] && ! _ingress_nginx_release_needs_upgrade; then
-                log_info "ingress-nginx is already installed with the desired image and ports, skipping"
+                log_info "ingress-nginx is already installed with the desired settings, skipping"
                 return 0
             fi
             log_warn "ingress-nginx release exists but desired state changed; upgrading..."
@@ -158,9 +164,15 @@ install_ingress_nginx() {
         --set controller.ingressClassResource.default=true
         --set controller.ingressClass="${INGRESS_NGINX_CLASS}"
         --set controller.config.proxy-body-size="1024m"
+        --set-string controller.config.use-http2=false
         --set defaultBackend.enabled=false
         --wait --timeout=600s
     )
+
+    # Preserve operator-supplied values when reconciling an existing release.
+    if helm status ingress-nginx -n ingress-nginx >/dev/null 2>&1; then
+        helm_args+=(--reuse-values)
+    fi
 
     if [[ "${INGRESS_NGINX_ADMISSION_WEBHOOKS_ENABLED}" != "true" ]]; then
         helm_args+=(
