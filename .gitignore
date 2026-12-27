@@ -1,2 +1,4 @@
 __pycache__/
 *.pyc
+/images/commerce-admin.tar
+/images/commerce-admin.ref

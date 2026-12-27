@@ -6,6 +6,9 @@ on:
       - 'scripts/bkn-foundry.template.yaml'
       - 'scripts/gen-dev-manifest.sh'
       - 'scripts/tests/test-gen-dev-manifest.sh'
+      - 'scripts/tests/commerce-admin-registry.sh'
+      - 'scripts/services/openbkn.sh'
+      - 'scripts/lib/common.sh'
       - '.github/workflows/ci-composition.yml'
   push:
     branches: [main, release/0.2.0]
@@ -13,6 +16,9 @@ on:
       - 'scripts/bkn-foundry.template.yaml'
       - 'scripts/gen-dev-manifest.sh'
       - 'scripts/tests/test-gen-dev-manifest.sh'
+      - 'scripts/tests/commerce-admin-registry.sh'
+      - 'scripts/services/openbkn.sh'
+      - 'scripts/lib/common.sh'
       - '.github/workflows/ci-composition.yml'
 
 permissions:
@@ -30,3 +36,8 @@ jobs:
         run: |
           bash -n scripts/gen-dev-manifest.sh scripts/tests/test-gen-dev-manifest.sh
           bash scripts/tests/test-gen-dev-manifest.sh
+      - name: Check online sample defaults and version compatibility
+        run: |
+          bash scripts/tests/commerce-admin-registry.sh
+          bash scripts/services/openbkn_sample_database_test.sh
+          bash scripts/services/openbkn_sample_gateway_test.sh

@@ -765,6 +765,20 @@ _manifest_read_release_field() {
     ' "${manifest_file}" | sed 's/[[:space:]]*$//'
 }
 
+# Only releases with the commerce-capable sample chart carry this optional pin.
+# Old manifests return an empty value and require no additional images.
+manifest_commerce_admin_digest() {
+    local manifest="$1" digest
+    [[ -r "$manifest" ]] || { echo "Cannot read manifest: $manifest" >&2; return 1; }
+    digest="$(_manifest_read_release_field "$manifest" bkn-sample-studio commerceAdminDigest)" || return 1
+    digest="$(_manifest_strip_quotes "$digest")"
+    if [[ -n "$digest" && ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo "Invalid bkn-sample-studio commerceAdminDigest" >&2
+        return 1
+    fi
+    printf '%s' "$digest"
+}
+
 _manifest_list_release_names() {
     local manifest_file="$1"
 
