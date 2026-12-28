@@ -57,6 +57,7 @@ releases:
   bkn-sample-studio:
     chart: bkn-sample-studio
     version: 0.3.0
+    commerceAdminDigest: sha256:39f4349ef8b56c6364f487bb92c110def95cc1133af98f290712c6255029bd82
   bkn-studio:
     chart: bkn-studio
     version: 0.3.0
