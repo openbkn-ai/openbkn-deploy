@@ -165,7 +165,12 @@ switch_existing_k8s_offline_images() (
     # Require an explicit config value so a paste-in default cannot alter
     # the running container runtime on an unfamiliar installation.
     pause_image="$(awk '
-        /^[[:space:]]*\[/ { pinned = ($0 ~ /io\.containerd\.cri\.v1\.images.*\.pinned_images\]/) }
+        /^[[:space:]]*\[/ {
+            section = $0
+            sub(/\].*$/, "]", section)
+            gsub(/[[:space:]\047\042]/, "", section)
+            pinned = (section == "[plugins.io.containerd.cri.v1.images.pinned_images]")
+        }
         /^[[:space:]]*sandbox_image[[:space:]]*=/ || (pinned && /^[[:space:]]*sandbox[[:space:]]*=/) {
             split($0, value, /["\047]/); print value[2]
         }
